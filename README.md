@@ -1,0 +1,98 @@
+# AstraShot
+
+面向 Debian 13 x86-64、KDE Plasma 的 Qt 6 Widgets 截图与标注工具。提供独立入口和系统托盘。程序使用 C++26，工程的 C 语言标准设为 C23，无 Rust 或 WebView 依赖。
+
+## 在 KDE Plasma 安装
+
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.0.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
+
+## 从源码构建
+
+下面的步骤构建并暂存程序。如果需要生成安装包，额外安装 `dpkg-dev desktop-file-utils`，从源码根目录运行 `bash packaging/debian.sh`。脚本将执行离屏测试并验证安装包。生成的 DEB 和 SHA-256 文件位于 `dist`。
+
+```sh
+sudo apt install build-essential cmake ninja-build qt6-base-dev pkg-config libgstreamer-plugins-base1.0-dev
+sudo apt install ffmpeg gstreamer1.0-plugins-base gstreamer1.0-pipewire
+sudo apt install qt6-wayland xdg-desktop-portal xdg-desktop-portal-kde \
+    tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-cjk
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build --target AstraShot
+DESTDIR="$PWD/stage" cmake --install build
+```
+
+在 Linux 上生成 `build/astrashot`。暂存目录包含 `usr/bin/astrashot`、应用菜单入口、图标与文档。直接安装到系统时由打包方处理权限。使用 GCC 14 或更新的可识别 C++26 草案选项的编译器以及 Qt 6.5+ Widgets、DBus。目标环境为 Qt 6.8。Windows 的 MinGW/Qt 构建供开发和离屏测试使用，生成 AstraShot.exe。GCC 16 配合旧版 Qt 时自动加载随附的数值头兼容处理。
+
+## 日常使用
+
+启动 `astrashot` 打开最近截图。主窗口可拖入本地图片。菜单提供截图、剪贴板贴图和长图入口。托盘可用时，单击开始截图，中键贴图，右键打开菜单。偏好设置可调整延时、取色放大镜、快速保存目录、贴图初始不透明度、识别语言、历史上限和托盘驻留。
+
+| 入口 | 操作 |
+| --- | --- |
+| `astrashot --capture` | 截图，主窗口快捷键 Ctrl+1 |
+| `astrashot --pin` | 把剪贴板中的图片或文字贴到桌面，主窗口快捷键 Ctrl+2 |
+| `astrashot --record` | 打开短录屏，主窗口快捷键 Ctrl+G |
+| `astrashot --stitch` | 拼接长图，主窗口快捷键 Ctrl+L |
+| `astrashot --history` / `--settings` / `--tray` | 查看历史、打开偏好或启动到托盘 |
+| `astrashot /path/to/image.png` | 打开并标注本地图片，主窗口也支持 Ctrl+O |
+
+Linux 上已有实例时通过会话 D-Bus 转发命令。窗口内快捷键只在相应窗口获得焦点时生效。若需系统级快捷键，在 KDE 的快捷键设置中为相应命令指定按键。程序不改写系统快捷键。
+
+### 截图与标注
+
+Wayland 使用 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)，按桌面环境的提示授权后直接进入框选。若需先挑选窗口或屏幕，请在偏好设置中勾选“截图前显示系统的屏幕和窗口选择器”。两种模式均由系统决定是否允许截取。部分 KDE 版本会把自定义选项窗口一起截入全屏图，遇到这种情况请关闭此选项。X11 使用 QScreen 获取指针所在屏幕。多屏图像按比例放入单个编辑窗口，输出保留原始像素。Ctrl+A 可使用完整返回图像。
+
+- 拖动框选，拖八个控制点微调，选取工具 V 可移动选区或标注。方向键每次移动 1 个原图像素，Shift 加速，Ctrl 调节右边或下边。鼠标滚轮缩放，中键拖动画布，0 复位。空格收起或显示工具栏，Esc 退出。
+- 放大镜显示原图像素、坐标与 HEX 色值。C 复制颜色。Alt+C 复制原图坐标。按住 Shift 拖出正方形、圆或水平垂直线。
+- Shift+1 切换矩形和椭圆，Shift+2 到 Shift+8 依次是直线、箭头、编号、画笔、荧光笔、马赛克、文字。Shift+0 开启聚光灯。工具下方可选颜色和粗细。V 选中标注后可修改颜色和粗细，按 Delete 删除。文字直接在图上输入，Enter 确认，Shift+Enter 换行，V 模式下双击文字可修改。Ctrl+Z 撤销，Ctrl+Y 重做。
+- 双击选区、Enter 或 Ctrl+C 复制。Ctrl+S 保存 PNG 或 JPEG。Ctrl+Shift+S 快速保存 PNG。Ctrl+T 贴图。E 打开本地 OCR 校对窗口，L 开始长截图。
+
+### GIF 与 MP4 短录屏
+
+从主窗口、系统托盘、应用菜单或截图选区的 G 键进入短录屏。点击「选择画面」后，Wayland 由 [XDG ScreenCast Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) 让本人选择一个屏幕或窗口。程序只将该次授权的连接和视频节点交给 GStreamer，不保存下次免确认的授权令牌。关闭共享、取消或拒绝授权后不会自动切换到其他桌面来源。X11 复用 Qt 原生 QScreen，选用鼠标所在的屏幕。
+
+预览取第一帧作为静态底图，可拖动框选并右键恢复全画面。截图入口的旧选区仅在画面尺寸一致时预填，请确认录制范围。选择格式和倒计时后点击「开始录制」。录屏最长 60 秒，只录画面。MP4 使用 H.264、20 fps、最长边 1920 像素，奇数边会在右侧或底部补齐到偶数。循环 GIF 为 12 fps、最长边 960 像素。小图不放大。
+
+- 倒计时可选 3 秒、5 秒或立即开始。共享整个屏幕时，控制窗口也可能出现在视频内，可在倒计时期间最小化或移出选区。
+- 暂停时保持共享连接，不向文件写入帧。点击继续便可接着录制。窗口内 Ctrl+Enter 或托盘「停止录制」可正常结束。Esc 或「取消」丢弃当前段，包括尚未另存的编码结果。
+- 停止后点击「保存文件」，可以选择位置并打开文件。保存对话框取消或写入失败时仍能重新选择位置。编码期间使用临时目录，退出录屏窗口后清理。系统主动结束共享时，尽可能保留已经编码的片段。
+- Debian 13 使用系统 GStreamer 的 app、video 库及 [PipeWire 插件](https://packages.debian.org/trixie/gstreamer1.0-pipewire)，通过独立 [FFmpeg 命令](https://packages.debian.org/trixie/ffmpeg)编码。没有音频输入。Windows 开发构建仅用于合成帧验收。
+
+### 贴图和文字识别
+
+拖动贴图移动，滚轮缩放，Ctrl 或 Shift 加滚轮调整不透明度，L 锁定位置，0 恢复原大小，R 旋转，E 提取文字，Esc 关闭。悬停工具栏和右键菜单可执行编辑、复制、保存等操作。双击关闭未锁定贴图。Wayland 的置顶、移动和窗口位置最终由合成器控制。
+
+识别由本机 Tesseract 进程执行。程序将 PNG 数据通过标准输入交给识别器，从标准输出接收文字，默认语言为简体中文和英语。可在识别窗口校对、选择和复制。程序不需要在线识别服务。
+
+### 长截图和历史
+
+从截图选区按 L，点击「截下一屏」后窗口隐藏 3 秒。在原应用向下滚动，保留部分上屏内容，Wayland 下再次授权相同来源。若前后整屏尺寸一致，新图自动沿用首屏选区。也可从文件按顺序添加同宽图片。程序分析末段的纵向重叠，预览接缝后可修改重叠像素或移除末段，再复制、保存或继续标注。
+
+当前支持分段采集和纵向拼接。没有模拟滚轮、静默连续抓屏或自动隐藏固定页眉。建议首屏避开固定页眉、浮动控件和动画。重复或纯色区域可能需要手调。合并后上限为 32,000 行和 9,000 万像素。
+
+默认在 Qt AppLocalDataLocation 的 history 子目录保留最近 20 张已复制、保存或贴出的结果，格式为 PNG。可逐条移除或清空。上限设为零会停止新增，已有记录可单独清空。历史操作不会删除另存的图片。截图门户自行创建的文件由桌面环境管理。
+
+## 从 PixPin 迁移偏好
+
+在「偏好设置」点击「导入 PixPin」，选择本地 PixPinConfig.json 或已筛选的 AstraShot.pixpin.json。也可在启动前运行 `astrashot --import-pixpin /path/to/AstraShot.pixpin.json`。命令成功时退出码为 0，已运行的实例需重启才能重新读取命令行写入的设置。窗口内导入后，新开的编辑器会读取新值。
+
+Linux 配置保存在 Qt AppConfigLocation 下的 AstraShot.pixpin.json。Windows 临时开发版使用可执行文件旁的同名文件。再次导入前自动备份旧文件，损坏或无可用字段的 JSON 不会覆盖现有配置。个人文件不随程序发布。读取时只提取允许的配置项，不执行脚本，不导入账号、密钥、系统启动项、历史图像或剪贴板数据。
+
+- 迁移选框宽度、取色倍率、常用标注色、几何图形和笔画粗细、圆角、填充、文字字号与底色、马赛克强度、JPEG 质量、保存同时复制，以及可对应的托盘动作。折线宽度用于直线，马赛克笔宽用于单击打码，文字和编号按本程序的渲染方式排版。微软字体不可用时继续使用系统内的中文字体。
+- 导入全选保存类型的自动保存配置后，截图操作会在图片目录的 AstraShot/AutoSave 下额外保留 PNG。开启清理时，采用 [PixPin 文档中的预设七天](https://pixpin.cn/docs/settings/save)，仅处理此专用目录内满足本程序命名规则的早期备份。归档不等同于历史，关闭历史不会停止自动保存。部分勾选的保存类型没有明确位值映射，暂不启用。
+- 若开启长图回滚自动裁剪，只有整个返回视图与已拼接内容匹配时才裁短末段。不能可靠对应的数字快捷键只保留原值，程序不注册系统全局按键。第三方翻译、录屏和 Windows 专有设置未导入。
+
+## 离线验收
+
+```sh
+cmake -S . -B build -DBUILD_TESTING=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+测试需要 Qt Test 和 offscreen 平台插件。测试图由程序自行绘制，设置和历史均使用独立临时目录。测试不调用桌面截图，预览输出到构建目录的 previews。安装 Tesseract 和中英文语言包可一并验证实际 OCR。安装 ffmpeg 和 ffprobe 后，测试使用自绘的活动画面检验暂停、继续、取消、倒计时、保存重试及音视频轨数量，生成 synthetic.mp4、synthetic.gif。离屏测试无法验证 KDE 授权弹窗、真实桌面、窗口管理器和托盘行为。
+
+## 来源和许可
+
+AstraShot 根据 [Snow Shot 的公开产品说明](https://github.com/mg-chao/snow-shot)、[PixPin 截图操作](https://pixpin.cn/docs/screenshot/basics)、[快捷键](https://pixpin.cn/docs/settings/built-in-shortcuts)和[贴图操作](https://pixpin.cn/docs/pin/basics)独立实现。Snow Shot 官方仓库说明其应用基于 C++ / Qt 与 Rust，许可为 GPL-3.0-or-later，提供 Windows 与 macOS 版本。这里未引入 Snow Shot 源码、图形资源或 PixPin 专有资源，亦无上游官方关系。功能范围不含音频录制、联网翻译、自动识别窗口内控件或完整 PixPin 功能集。
+
+自有代码使用同目录 LICENSE 中的 LicenseRef-MIT-NC-No-Rust 自定义许可，限制商业用途及未经许可的 Rust 重写。Qt 和 GStreamer 使用系统动态库，Tesseract 与 FFmpeg 作为外部命令调用。第三方组件和语言模型各自遵循其原有许可。

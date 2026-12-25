@@ -1,0 +1,69 @@
+#pragma once
+#include "canvas.h"
+#include <QDialog>
+#include <QSpinBox>
+#include <QScrollArea>
+
+class PinWindow final : public QWidget {
+    Q_OBJECT
+public:
+    explicit PinWindow(QImage frame);
+    qreal zoomLevel() const {return zoom;}
+    bool isLocked() const {return locked;}
+signals:
+    void action(Output request,QImage image);
+    void edit(QImage image);
+    void closing(QImage image);
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void closeEvent(QCloseEvent *) override;
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override;
+    void wheelEvent(QWheelEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
+    void enterEvent(QEnterEvent *) override;
+    void leaveEvent(QEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
+private:
+    QImage image;
+    qreal zoom=1,alpha=1;
+    bool locked=false,moving=false;
+    QPoint offset;
+    QWidget *tools;
+    QPushButton *lock;
+    void setZoom(double v);
+    void setAlpha(double v);
+    void toggle();
+    void rotate();
+    void menu(QPoint pos);
+};
+
+class LongWindow final : public QDialog {
+    Q_OBJECT
+public:
+    explicit LongWindow(QImage first={},QRect region={},QSize full={});
+    void append(QImage image);
+    void captured(const QImage &image);
+    QImage result() const {return joined;}
+signals:
+    void captureNext();
+    void edit(QImage image);
+    void action(Output request,QImage image);
+private:
+    QImage joined;
+    QList<QImage> frames;
+    QList<int> seams;
+    QRect region;
+    QSize full;
+    QScrollArea *scroll;
+    QLabel *preview,*info,*status;
+    QPushButton *undo,*done,*copy,*save;
+    QSpinBox *overlap;
+    void refresh();
+    void import();
+};
+void recognize(QImage image,QWidget *parent=nullptr);
+QStringList selectImages(QWidget *parent,bool many);
+bool saveAs(QWidget *parent,const QImage &image,bool quick);

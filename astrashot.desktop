@@ -1,0 +1,34 @@
+[Desktop Entry]
+Type=Application
+Name=AstraShot
+GenericName=Screenshot and annotation
+GenericName[zh_CN]=截图与标注
+Comment=Capture, annotate, pin and stitch images
+Comment[zh_CN]=框选截图、贴图、标注和拼接长图
+Exec=astrashot %f
+Icon=astrashot
+Terminal=false
+Categories=Graphics;Qt;
+Keywords=screenshot;capture;pin;OCR;
+Keywords[zh_CN]=截图;贴图;长截图;标注;文字识别;
+Actions=Capture;Clipboard;Stitch;Record;
+
+[Desktop Action Capture]
+Name=Take a screenshot
+Name[zh_CN]=开始截图
+Exec=astrashot --capture
+
+[Desktop Action Clipboard]
+Name=Pin clipboard
+Name[zh_CN]=剪贴板贴图
+Exec=astrashot --pin
+
+[Desktop Action Stitch]
+Name=Stitch images
+Name[zh_CN]=拼接长图
+Exec=astrashot --stitch
+
+[Desktop Action Record]
+Name=Record screen
+Name[zh_CN]=短录屏
+Exec=astrashot --record
