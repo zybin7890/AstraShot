@@ -5,6 +5,7 @@
 #include <QMenu>
 
 class Recorder;
+class GlobalKeys;
 
 class Studio final : public QWidget {
     Q_OBJECT
@@ -21,6 +22,7 @@ protected:
     void dragEnterEvent(QDragEnterEvent *) override;
     void dropEvent(QDropEvent *) override;
 private:
+    GlobalKeys *globalKeys=nullptr;
     QSystemTrayIcon *tray=nullptr;
     QPointer<Canvas> active;
     QPointer<LongWindow> longWindow;

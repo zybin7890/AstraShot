@@ -1,4 +1,5 @@
 #include "studio.h"
+#include "hotkeys.h"
 #include "recorder.h"
 #include "profile.h"
 #include "capture.h"
@@ -129,7 +130,7 @@ Studio::Studio(bool withTray) {
     auto foot=new QHBoxLayout;
     foot->addWidget(label("可拖入图片编辑    ·    截图时按 C 取色，按 Ctrl+T 贴图","hint"));
     foot->addStretch();
-    foot->addWidget(label("AstraShot  1.0","hint"));
+    foot->addWidget(label("AstraShot  1.1","hint"));
     box->addLayout(foot);
     new QShortcut(QKeySequence("Ctrl+G"),this,[this]{openRecorder();});
     new QShortcut(QKeySequence("Ctrl+1"),this,[this]{startCapture();});
@@ -139,6 +140,15 @@ Studio::Studio(bool withTray) {
         auto files=selectImages(this,false);if(!files.empty()) open(files.first());
     });
     new QShortcut(QKeySequence("Ctrl+,"),this,[this]{settings();});
+#ifdef Q_OS_LINUX
+    if(withTray) {
+        globalKeys=new GlobalKeys(this);
+        connect(globalKeys,&GlobalKeys::activated,this,[this](const QString &command) {
+            if(!QApplication::activeModalWidget())invoke(command);
+        });
+        QTimer::singleShot(0,globalKeys,&GlobalKeys::restore);
+    }
+#endif
     if(withTray && QSystemTrayIcon::isSystemTrayAvailable()) trayMenu();
     refresh();
 }
@@ -466,8 +476,11 @@ void Studio::settings() {
     portalOptions->setChecked(prefs.value("portalOptions",false).toBool());
     portalOptions->setVisible(Capture::usesPortal());
     col->addWidget(portalOptions);
-    auto tip=label("Ctrl+Shift+S 快速保存。KDE 全局快捷键可绑定 astrashot --capture 和 astrashot --pin。","muted");
-    tip->setWordWrap(true);col->addWidget(tip);
+    auto hotkeyRow=new QHBoxLayout;
+    hotkeyRow->addWidget(label("Ctrl + Shift + S  快速保存","muted"));
+    hotkeyRow->addStretch();
+    if(globalKeys)hotkeyRow->addWidget(button("全局快捷键",Settings,"",[&]{globalKeys->settings(&dialog);}));
+    col->addLayout(hotkeyRow);
     auto profileLine=label(PixProfile::values().isEmpty()?"可从 PixPinConfig.json 迁移标注和保存偏好。":
         PixProfile::values().value("Save.AutoSave.enable").toBool()?
         "已导入 PixPin · 自动保存到图片目录下的 AstraShot/AutoSave":"已导入 PixPin 标注和保存偏好","muted");

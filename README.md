@@ -4,7 +4,7 @@
 
 ## 在 KDE Plasma 安装
 
-Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.0.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.1.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
 
 ## 从源码构建
 
@@ -35,7 +35,7 @@ DESTDIR="$PWD/stage" cmake --install build
 | `astrashot --history` / `--settings` / `--tray` | 查看历史、打开偏好或启动到托盘 |
 | `astrashot /path/to/image.png` | 打开并标注本地图片，主窗口也支持 Ctrl+O |
 
-Linux 上已有实例时通过会话 D-Bus 转发命令。窗口内快捷键只在相应窗口获得焦点时生效。若需系统级快捷键，在 KDE 的快捷键设置中为相应命令指定按键。程序不改写系统快捷键。
+Linux 上已有实例时通过会话 D-Bus 转发命令。窗口内快捷键只在相应窗口获得焦点时生效。在「偏好设置 → 全局快捷键」点击「连接 KDE」，通过 [XDG GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) 选择全局快捷键。建议使用 Ctrl+Alt+1 至 4，分别对应截图、贴图、长图和录屏面板。实际按键由系统确认，可从 KDE 的快捷键设置修改。需在应用运行时使用。想取消响应时点「断开连接」。
 
 ### 截图与标注
 
@@ -86,7 +86,7 @@ Linux 配置保存在 Qt AppConfigLocation 下的 AstraShot.pixpin.json。Window
 
 - 迁移选框宽度、取色倍率、常用标注色、几何图形和笔画粗细、圆角、填充、文字字号与底色、马赛克强度、JPEG 质量、保存同时复制，以及可对应的托盘动作。折线宽度用于直线，马赛克笔宽用于单击打码，文字和编号按本程序的渲染方式排版。微软字体不可用时继续使用系统内的中文字体。
 - 导入全选保存类型的自动保存配置后，截图操作会在图片目录的 AstraShot/AutoSave 下额外保留 PNG。开启清理时，采用 [PixPin 文档中的预设七天](https://pixpin.cn/docs/settings/save)，仅处理此专用目录内满足本程序命名规则的早期备份。归档不等同于历史，关闭历史不会停止自动保存。部分勾选的保存类型没有明确位值映射，暂不启用。
-- 手动模式若开启长图回滚自动裁剪，只有整个返回视图与已拼接内容匹配时才裁短末段。不能可靠对应的数字快捷键只保留原值，程序不注册系统全局按键。第三方翻译、录屏和 Windows 专有设置未导入。
+- 手动模式若开启长图回滚自动裁剪，只有整个返回视图与已拼接内容匹配时才裁短末段。不能可靠对应的数字快捷键只保留原值。导入配置不会更改 KDE 快捷键，需在「全局快捷键」中另行连接。第三方翻译、录屏和 Windows 专有设置未导入。
 
 ## 离线验收
 
