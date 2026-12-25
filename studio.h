@@ -23,6 +23,7 @@ protected:
 private:
     QSystemTrayIcon *tray=nullptr;
     QPointer<Canvas> active;
+    QPointer<LongWindow> longWindow;
     QPointer<Recorder> recorder;
     void openRecorder(QRect region={},QSize original={},bool fromCanvas=false);
     QVBoxLayout *items;

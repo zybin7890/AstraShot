@@ -22,7 +22,7 @@ class ScreenStream final : public QObject, protected QDBusContext {
 public:
     explicit ScreenStream(QObject *parent);
     ~ScreenStream() override;
-    void begin();
+    void begin(bool includePointer=true);
     QImage next(QString &error);
     void stop();
 signals:

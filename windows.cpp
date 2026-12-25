@@ -1,4 +1,6 @@
 #include "windows.h"
+#include "scrollpage.h"
+#include <QStackedLayout>
 #include "profile.h"
 #include "capture.h"
 #include <QApplication>
@@ -165,11 +167,29 @@ void PinWindow::menu(QPoint pos) {
     popup.exec(pos);
 }
 void PinWindow::contextMenuEvent(QContextMenuEvent *e) {menu(e->globalPos());}
-LongWindow::LongWindow(QImage first,QRect selection,QSize size):region(selection),full(size) {
+LongWindow::LongWindow(QImage first,QRect selection,QSize size,std::function<QImage()> provider):region(selection),full(size) {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle("AstraShot · 长截图");
-    resize(790,580);
-    auto layout=new QHBoxLayout(this);
+    setWindowFlag(Qt::WindowMinimizeButtonHint);
+    resize(848,635);
+    pages=new QStackedLayout(this);
+    auto manualPage=new QWidget;
+    pages->addWidget(manualPage);
+    automatic=new ScrollPage(this,std::move(provider));
+    pages->addWidget(automatic);
+    connect(automatic,&ScrollPage::back,this,[this]{
+        pages->setCurrentIndex(0);
+        setWindowTitle("AstraShot · 长截图");
+        emit scrollStatus({});
+    });
+    connect(automatic,&ScrollPage::statusChanged,this,[this](const QString &status){
+        setWindowTitle(status+" · AstraShot");
+        emit scrollStatus(status);
+    });
+    connect(automatic,&ScrollPage::save,this,[this](const QImage &image){emit action(Output::Save,image);});
+    connect(automatic,&ScrollPage::copy,this,[this](const QImage &image){emit action(Output::Copy,image);});
+    connect(automatic,&ScrollPage::edit,this,[this](const QImage &image){emit edit(image);close();});
+    auto layout=new QHBoxLayout(manualPage);
     layout->setContentsMargins(20,20,20,20);
     layout->setSpacing(20);
     scroll=new QScrollArea;
@@ -188,14 +208,19 @@ LongWindow::LongWindow(QImage first,QRect selection,QSize size):region(selection
     side->addWidget(label("长截图","title"));
     info=label("按顺序拼接同宽图片","muted");
     side->addWidget(info);
-    auto help=label("点击「截下一屏」后，窗口将隐藏 3 秒。向下滚动并保留一部分上屏内容，再在系统中选择相同范围。","muted");
+    side->addWidget(button("滚动自动拼接",Join,"primary",[this]{
+        pages->setCurrentWidget(automatic);
+        automatic->enter(region,full);
+    }));
+    auto help=label("自动模式只需选择一次画面，随后自行滚动。也可逐屏采集或添加同宽图片。","muted");
     help->setWordWrap(true);
     side->addWidget(help);
-    side->addWidget(button("截下一屏   ·   3 秒",Focus,"primary",[this]{emit captureNext();}));
+    side->addWidget(button("截下一屏   ·   3 秒",Focus,"",[this]{emit captureNext();}));
     side->addWidget(button("从文件添加",Open,"",[this]{import();}));
     auto row=new QHBoxLayout;
     row->addWidget(label("末段重叠"));
     overlap=new QSpinBox;
+    overlap->setObjectName("manualOverlap");
     overlap->setSuffix(" px");
     row->addWidget(overlap);
     side->addLayout(row);
@@ -222,6 +247,18 @@ LongWindow::LongWindow(QImage first,QRect selection,QSize size):region(selection
     side->addWidget(done);
     if(!first.isNull()) append(first);else refresh();
 }
+QImage LongWindow::result() const {
+    return pages->currentWidget()==automatic?automatic->result():joined;
+}
+bool LongWindow::autoActive() const {return automatic && automatic->inProgress();}
+void LongWindow::finishScroll() {automatic->stop();}
+void LongWindow::changeEvent(QEvent *event) {
+    QDialog::changeEvent(event);
+    if(event->type()==QEvent::WindowStateChange && automatic && automatic->running() && !isMinimized()
+       && (static_cast<QWindowStateChangeEvent*>(event)->oldState()&Qt::WindowMinimized))
+        automatic->pause();
+}
+void LongWindow::reject() {automatic->leave();QDialog::reject();}
 void LongWindow::import() {
     const auto paths=selectImages(this,true);
     for (const auto &file:paths) append(loadPicture(file));

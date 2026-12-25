@@ -3,6 +3,9 @@
 #include <QDialog>
 #include <QSpinBox>
 #include <QScrollArea>
+#include <functional>
+class ScrollPage;
+class QStackedLayout;
 
 class PinWindow final : public QWidget {
     Q_OBJECT
@@ -43,15 +46,23 @@ private:
 class LongWindow final : public QDialog {
     Q_OBJECT
 public:
-    explicit LongWindow(QImage first={},QRect region={},QSize full={});
+    explicit LongWindow(QImage first={},QRect region={},QSize full={},std::function<QImage()> provider={});
+    bool autoActive() const;
+    void finishScroll();
+    void reject() override;
     void append(QImage image);
     void captured(const QImage &image);
-    QImage result() const {return joined;}
+    QImage result() const;
 signals:
     void captureNext();
+    void scrollStatus(QString status);
     void edit(QImage image);
     void action(Output request,QImage image);
+protected:
+    void changeEvent(QEvent *event) override;
 private:
+    QStackedLayout *pages=nullptr;
+    ScrollPage *automatic=nullptr;
     QImage joined;
     QList<QImage> frames;
     QList<int> seams;

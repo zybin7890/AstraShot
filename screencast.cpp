@@ -35,7 +35,7 @@ ScreenStream::ScreenStream(QObject *parent):QObject(parent) {
 }
 ScreenStream::~ScreenStream(){stop();}
 
-void ScreenStream::begin() {
+void ScreenStream::begin(bool includePointer) {
     if(active) return;
     active=true;
     if(!Capture::usesPortal()) {
@@ -54,7 +54,7 @@ void ScreenStream::begin() {
     auto msg=QDBusMessage::createMethodCall(desktop,endpoint,"org.freedesktop.DBus.Properties","GetAll");
     msg<<api;
     auto watcher=new QDBusPendingCallWatcher(bus.asyncCall(msg),this);
-    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this](auto *w){
+    connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,includePointer](auto *w){
         QDBusPendingReply<QVariantMap> reply=*w;
         w->deleteLater();
         if(!active) return;
@@ -62,7 +62,10 @@ void ScreenStream::begin() {
         auto props=reply.value();
         sourceTypes=props.value("AvailableSourceTypes",3).toUInt()&3u;
         if(!sourceTypes) return fail("当前桌面不支持共享屏幕或窗口。");
-        withPointer=(props.value("AvailableCursorModes").toUInt()&2u)!=0;
+        const uint modes=props.value("AvailableCursorModes").toUInt();
+        // The portal default is Hidden. Keep recording's original embedded
+        // cursor, but avoid duplicating it across scroll seams where possible.
+        withPointer=(includePointer || !(modes&1u)) && (modes&2u);
         ask("CreateSession",{{"session_handle_token",token()}});
     });
 }

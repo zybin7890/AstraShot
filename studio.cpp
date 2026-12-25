@@ -178,6 +178,13 @@ void Studio::rebuildMenu() {
                 if(auto p=qobject_cast<PinWindow*>(window)) p->close();
         });
     menu->addAction(glyph(Join),"拼接长图",[this]{startLong();});
+    auto stopScroll=menu->addAction(glyph(Stop),"停止自动拼接",[this]{
+        if(longWindow) {longWindow->finishScroll();longWindow->showNormal();longWindow->raise();}
+    });
+    stopScroll->setVisible(false);
+    connect(menu,&QMenu::aboutToShow,this,[this,stopScroll]{
+        stopScroll->setVisible(longWindow && longWindow->autoActive());
+    });
     menu->addAction(glyph(Record,"#d94b4f"),"短录屏",[this]{openRecorder();});
     auto stop=menu->addAction(glyph(Stop),"停止录制",[this]{if(recorder) recorder->stop();});
     stop->setVisible(false);
@@ -220,6 +227,7 @@ void Studio::dropEvent(QDropEvent *e) {
 }
 void Studio::startCapture(int seconds,LongWindow *join,bool copyOnSelect) {
     if(busy || active) return;
+    if(longWindow && longWindow->autoActive()) {startLong();return;}
     if(recorder) {openRecorder();return;}
     busy=true;
     const bool restore=isVisible();
@@ -270,7 +278,7 @@ void Studio::editor(QImage image,bool selectAll,bool copyOnSelect) {
     });
     connect(c,&QObject::destroyed,this,[this,restore]{
         active=nullptr;
-        if (!recorder && (restore || !tray)) show();
+        if (!recorder && !longWindow && (restore || !tray)) show();
     });
     if (auto screen=QGuiApplication::screenAt(QCursor::pos())) c->setScreen(screen);
     c->showFullScreen();c->activateWindow();
@@ -297,15 +305,32 @@ void Studio::openRecorder(QRect region,QSize original,bool fromCanvas) {
     panel->show();panel->raise();panel->activateWindow();
 }
 void Studio::startLong(QImage first,QRect crop,QSize full) {
+    if(longWindow) {
+        longWindow->showNormal();longWindow->raise();longWindow->activateWindow();
+        return;
+    }
+    const bool restore=isVisible() || active || !tray;
+    hide();
     auto w=new LongWindow(first,crop,full);
+    longWindow=w;
+    connect(w,&LongWindow::scrollStatus,this,[this](const QString &status){
+        if(tray) tray->setToolTip(status.isEmpty()?QString("AstraShot"):"AstraShot · "+status);
+    });
     connect(w,&LongWindow::captureNext,this,[this,w]{startCapture(3,w);});
-    connect(w,&LongWindow::edit,this,[this](QImage frame){editor(frame,true);});
+    connect(w,&LongWindow::edit,this,[this,restore](QImage frame){
+        if(restore) show();
+        editor(frame,true);
+    });
     connect(w,&LongWindow::action,this,[this,w,archived=false](Output a,const QImage &frame) mutable {
         QString error;
         if(!archived && !(archived=PixProfile::autoSave(frame,error))) QMessageBox::warning(w,"自动保存失败",error);
         output(w,a,frame);
     });
-    connect(w,&QObject::destroyed,this,[this]{if(!tray && !active) show();});
+    connect(w,&QObject::destroyed,this,[this,restore]{
+        longWindow=nullptr;
+        if(tray) tray->setToolTip("AstraShot");
+        if(restore && !active) show();
+    });
     w->show();
 }
 bool Studio::output(QWidget *parent,Output action,QImage frame) {
