@@ -2,6 +2,7 @@
 #include "scrolljoin.h"
 #include "scrollpage.h"
 #include <QSpinBox>
+#include <QLineEdit>
 #include <QCheckBox>
 #include "recorder.h"
 #include <QComboBox>
@@ -57,6 +58,16 @@ void drag(Canvas &c,QPoint from,QPoint to) {
     QTest::mousePress(&c,Qt::LeftButton,Qt::NoModifier,from);
     QTest::mouseMove(&c,(from+to)/2);
     QTest::mouseRelease(&c,Qt::LeftButton,Qt::NoModifier,to);
+}
+void localDrag(Canvas &c,QPointF from,QPointF to,Qt::KeyboardModifiers mods={}) {
+    auto send=[&](QEvent::Type type,QPointF pos){
+        QMouseEvent event(type,pos,c.mapToGlobal(pos),type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton,
+                          type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,mods);
+        qApp->sendEvent(&c,&event);
+    };
+    send(QEvent::MouseButtonPress,from);
+    send(QEvent::MouseMove,(from+to)/2.);
+    send(QEvent::MouseButtonRelease,to);
 }
 QPushButton *findButton(QWidget &root,QString tip) {
     for(auto b:root.findChildren<QPushButton*>())
@@ -230,6 +241,200 @@ private slots:
         QTest::keyClick(&c,Qt::Key_C);
         QCOMPARE(qApp->clipboard()->text(),frame.pixelColor(214,145).name().toUpper());
         QVERIFY(!c.isVisible());
+    }
+    void handleEditing() {
+        auto source=specimen(960,640);
+        Canvas c(source,true);
+        c.resize(source.size());c.show();c.setTool(Tool::Box);
+        localDrag(c,{180,150},{360,250});
+        auto original=c.result();
+        localDrag(c,{360,250},{420,290});
+        auto resized=c.result();
+        QCOMPARE(resized.pixelColor(420,220),QColor("#f24b4e"));
+        QCOMPARE(resized.pixelColor(360,220),source.pixelColor(360,220));
+        QVERIFY(original!=resized);
+        auto size=c.findChild<QSpinBox*>("markSize");
+        QVERIFY(size && size->isVisible());
+        size->setValue(8);
+        QCOMPARE(c.result().pixelColor(423,220),QColor("#f24b4e"));
+        const auto wide=c.result();
+        localDrag(c,{300,121},{399,220},Qt::ShiftModifier);
+        const auto rotated=c.result();
+        QCOMPARE(rotated.pixelColor(370,220),QColor("#f24b4e"));
+        QCOMPARE(rotated.pixelColor(420,220),source.pixelColor(420,220));
+        localDrag(c,{230,340},{210,370});
+        const auto scaled=c.result();
+        QCOMPARE(scaled.pixelColor(210,220),QColor("#f24b4e"));
+        QCOMPARE(scaled.pixelColor(370,220),QColor("#f24b4e"));
+        QCOMPARE(scaled.pixelColor(300,100),QColor("#f24b4e"));
+        QCOMPARE(scaled.pixelColor(300,370),QColor("#f24b4e"));
+        QTest::keyClick(&c,Qt::Key_Right,Qt::AltModifier);
+        QVERIFY(c.result()!=scaled);
+        view(c,"markup-geometry");
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),scaled);
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),rotated);
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),wide);
+        QTest::keyClick(&c,Qt::Key_Y,Qt::ControlModifier);
+        QCOMPARE(c.result(),rotated);
+        c.setTool(Tool::Select);
+        localDrag(c,{370,200},{370,200});
+        auto fill=findButton(c,"实心填充");QVERIFY(fill && fill->isVisible());
+        QTest::mouseClick(fill,Qt::LeftButton);
+        QCOMPARE(c.result().pixelColor(300,220),QColor("#f24b4e"));
+        auto filled=c.result();
+        QTest::keyClick(&c,Qt::Key_D,Qt::ControlModifier);
+        QVERIFY(c.result()!=filled);
+        QTest::keyClick(&c,Qt::Key_Delete);QCOMPARE(c.result(),filled);
+    }
+    void markupHitAndEndpoints() {
+        auto source=specimen(960,640);
+        Canvas c(source,true);
+        c.resize(source.size());c.show();
+        c.setTool(Tool::Arrow);
+        localDrag(c,{180,130},{430,310});
+        const auto original=c.result();
+        c.setTool(Tool::Select);
+        localDrag(c,{190,300},{215,300});
+        QCOMPARE(c.result(),original);
+        localDrag(c,{305,220},{305,220});
+        localDrag(c,{430,310},{430,130});
+        const auto level=c.result();
+        QVERIFY(level!=original);
+        QCOMPARE(level.pixelColor(350,130),QColor("#f24b4e"));
+        QCOMPARE(level.pixelColor(350,252),source.pixelColor(350,252));
+        view(c,"markup-arrow");
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),original);
+        Mark pen;pen.tool=Tool::Pen;pen.path={{20,20},{200,200},{400,20}};
+        QVERIFY(!pen.hit({200,20},5));
+        QVERIFY(pen.hit({210,190},5));
+        Mark oval;oval.tool=Tool::Oval;oval.start={20,20};oval.end={200,200};
+        QVERIFY(!oval.hit({110,110},5));
+        QVERIFY(oval.hit({110,200},5));
+        oval.filled=true;QVERIFY(oval.hit({110,110},5));
+    }
+    void blurAndMosaic() {
+        auto frame=specimen(960,640);
+        QPainter p(&frame);
+        p.fillRect(160,245,180,135,Qt::black);p.fillRect(340,245,180,135,Qt::white);
+        p.end();
+        Canvas c(frame,true);c.resize(frame.size());c.show();
+        c.setTool(Tool::Mosaic);
+        localDrag(c,{220,260},{460,320});
+        auto size=c.findChild<QSpinBox*>("markSize");
+        QVERIFY(size);size->setValue(12);
+        auto blocks=c.result();
+        QTest::keyClick(&c,Qt::Key_9,Qt::ShiftModifier);
+        localDrag(c,{220,320},{460,380});
+        auto softened=c.result();
+        QCOMPARE(softened.pixelColor(220,248),frame.pixelColor(220,248));
+        QCOMPARE(softened.pixelColor(339,286),QColor(Qt::black));
+        QCOMPARE(softened.pixelColor(340,286),QColor(Qt::white));
+        QVERIFY(softened.pixelColor(339,342).red()>65);
+        QVERIFY(softened.pixelColor(340,342).red()<190);
+        QVERIFY(softened.pixelColor(332,342).red()<softened.pixelColor(339,342).red());
+        size->setValue(24);
+        QVERIFY(c.result()!=softened);
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),softened);
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),blocks);
+        c.setTool(Tool::Mosaic);localDrag(c,{171,155},{289,208});
+        c.setTool(Tool::Blur);localDrag(c,{294,155},{463,208});
+        view(c,"markup-effects");
+        Mark mark;mark.tool=Tool::Blur;mark.start={245,265};mark.end={435,335};mark.angle=37;
+        const auto full=renderArea(frame,frame.rect(),{mark});
+        const QRect crop(210,163,322,268);
+        QCOMPARE(renderArea(frame,crop,{mark}),full.copy(crop));
+        QCOMPARE(full.pixelColor(249,269),frame.pixelColor(249,269));
+        QVERIFY(full.pixelColor(340,295)!=frame.pixelColor(340,295));
+    }
+    void overlappingBrushAndFocus() {
+        auto frame=specimen(960,640);
+        Canvas c(frame,true);c.resize(frame.size());c.show();
+        c.setTool(Tool::Pen);
+        localDrag(c,{110,200},{280,200});
+        auto first=c.result();
+        localDrag(c,{110,200},{110,370});
+        auto both=c.result();
+        QCOMPARE(both.pixelColor(190,200),QColor("#f24b4e"));
+        QCOMPARE(both.pixelColor(110,270),QColor("#f24b4e"));
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),first);
+        c.setTool(Tool::Select);
+        localDrag(c,{190,200},{190,220});
+        qApp->processEvents();
+        QCOMPARE(c.result().pixelColor(190,220),QColor("#f24b4e"));
+        QCOMPARE(QApplication::focusWidget(),static_cast<QWidget*>(&c));
+        auto size=c.findChild<QSpinBox*>("markSize");QVERIFY(size);
+        QSignalSpy spy(&c,&Canvas::requested);
+        QTest::mouseClick(size,Qt::LeftButton,Qt::NoModifier,{2,2});
+        QVERIFY(size->isVisible());
+        auto line=size->findChild<QLineEdit*>();QVERIFY(line);
+        QTest::mouseClick(line,Qt::LeftButton);
+        QVERIFY(size->hasFocus());
+        size->selectAll();
+        QTest::keyClicks(size,"13");
+        QTest::keyClick(size,Qt::Key_Return);
+        QCOMPARE(size->value(),13);
+        QCOMPARE(QApplication::focusWidget(),static_cast<QWidget*>(&c));
+        view(c,"markup-focus");
+        QCOMPARE(spy.count(),0);
+        QTest::mouseClick(line,Qt::LeftButton);
+        size->selectAll();
+        QTest::keyClicks(size,"42");
+        QTest::keyClick(size,Qt::Key_Escape);
+        QCOMPARE(size->value(),13);
+        QVERIFY(c.isVisible());
+        QCOMPARE(c.result().pixelColor(190,225),QColor("#f24b4e"));
+        auto wide=c.result();
+        QTest::keyClick(&c,Qt::Key_Right,Qt::AltModifier);
+        QVERIFY(c.result()!=wide);
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),wide);
+    }
+    void styledText() {
+        auto source=specimen(960,640);
+        Canvas c(source,true);c.resize(source.size());c.show();
+        c.setTool(Tool::Text);
+        auto size=c.findChild<QSpinBox*>("markSize");
+        QVERIFY(size);size->setValue(24);
+        localDrag(c,{255,272},{255,272});
+        auto input=c.findChild<QPlainTextEdit*>("annotationText");
+        QVERIFY(input);
+        input->setPlainText("山间步道  A-12");
+        QTest::keyClick(input,Qt::Key_Return);
+        for(auto name:{"文字底色","下划线","斜体","加粗","文字描边"}) {
+            auto before=c.result();
+            auto b=findButton(c,name);
+            QVERIFY2(b && b->isVisible(),name);
+            QTest::mouseClick(b,Qt::LeftButton);
+            QVERIFY2(c.result()!=before,name);
+        }
+        auto text=c.result();
+        QTest::keyClick(&c,Qt::Key_Right,Qt::AltModifier|Qt::ShiftModifier);
+        QVERIFY(c.result()!=text);
+        view(c,"markup-text");
+        c.resize(640,460);
+        view(c,"markup-compact");
+        for(auto w:c.findChildren<QWidget*>("strip")) {
+            if(w->isVisible()) QVERIFY2(c.rect().contains(w->geometry()),qPrintable(w->accessibleName()));
+        }
+        c.resize(source.size());
+        QTest::keyClick(&c,Qt::Key_Left,Qt::AltModifier|Qt::ShiftModifier);
+        QCOMPARE(c.result(),text);
+        QTest::mouseDClick(&c,Qt::LeftButton,Qt::NoModifier,{282,294});
+        QPlainTextEdit *active=nullptr;
+        for(auto edit:c.findChildren<QPlainTextEdit*>()) if(edit->isVisible()) active=edit;
+        QVERIFY(active);QCOMPARE(active->toPlainText(),QString("山间步道  A-12"));
+        active->setPlainText("更新文字");
+        QTest::keyClick(active,Qt::Key_Return);
+        QVERIFY(c.result()!=text);
+        QTest::keyClick(&c,Qt::Key_Z,Qt::ControlModifier);
+        QCOMPARE(c.result(),text);
     }
     void stitching() {
         QImage pattern(320,1000,QImage::Format_ARGB32_Premultiplied);

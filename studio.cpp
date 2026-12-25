@@ -23,6 +23,8 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QWindow>
+#include <algorithm>
+#include <utility>
 
 namespace {
 class CaptureButton final : public QPushButton {
@@ -130,11 +132,21 @@ Studio::Studio(bool withTray) {
     auto foot=new QHBoxLayout;
     foot->addWidget(label("可拖入图片编辑    ·    截图时按 C 取色，按 Ctrl+T 贴图","hint"));
     foot->addStretch();
-    foot->addWidget(label("AstraShot  1.1","hint"));
+    foot->addWidget(label("AstraShot  "+QCoreApplication::applicationVersion(),"hint"));
     box->addLayout(foot);
     new QShortcut(QKeySequence("Ctrl+G"),this,[this]{openRecorder();});
     new QShortcut(QKeySequence("Ctrl+1"),this,[this]{startCapture();});
     new QShortcut(QKeySequence("Ctrl+2"),this,[this]{clipboardPin();});
+    auto pinAction=[this](const QString &keys,auto execute) {
+        auto shortcut=new QShortcut(QKeySequence(keys),this);
+        shortcut->setContext(Qt::ApplicationShortcut);
+        connect(shortcut,&QShortcut::activated,this,[this,execute] {
+            if(isActiveWindow() || qobject_cast<PinWindow*>(qApp->activeWindow()))execute();
+        });
+    };
+    pinAction("Ctrl+3",[this]{restorePin();});
+    pinAction("Ctrl+Shift+2",[this]{togglePins();});
+    pinAction("Alt+2",[this]{closeUnlocked();});
     new QShortcut(QKeySequence("Ctrl+L"),this,[this]{startLong();});
     new QShortcut(QKeySequence("Ctrl+O"),this,[this]{
         auto files=selectImages(this,false);if(!files.empty()) open(files.first());
@@ -176,17 +188,18 @@ void Studio::rebuildMenu() {
     if(showAction("Screenshot and copy"))
         menu->addAction(glyph(Copy),"截图并复制",[this]{startCapture(0,nullptr,true);});
     if(showAction("Pin",true)) menu->addAction(glyph(Pin),"剪贴板贴图",[this]{clipboardPin();});
-    if(showAction("Restore last closed")) {
-        auto restore=menu->addAction(glyph(Undo),"恢复上次关闭的贴图",[this]{
-            if(!lastPin.isNull()) {auto image=lastPin;lastPin={};pin(image);}
-        });
+    if(showAction("Restore last closed",true)) {
+        auto restore=menu->addAction(glyph(Undo),"恢复上次关闭的贴图",[this]{restorePin();});
         connect(menu,&QMenu::aboutToShow,this,[this,restore]{restore->setEnabled(!lastPin.isNull());});
     }
-    if(showAction("Close all pin window"))
-        menu->addAction(glyph(Close),"关闭所有贴图",[]{
-            for(auto window:QApplication::topLevelWidgets())
-                if(auto p=qobject_cast<PinWindow*>(window)) p->close();
-        });
+    auto toggle=menu->addAction(glyph(Eye),"显示所有贴图",[this]{togglePins();});
+    connect(menu,&QMenu::aboutToShow,this,[this,toggle]{
+        toggle->setVisible(!pins.isEmpty());
+        toggle->setText(std::any_of(pins.cbegin(),pins.cend(),[](auto w){return w && !w->isVisible();})?
+                        "显示所有贴图":"隐藏所有贴图");
+    });
+    if(showAction("Close all pin window",true))
+        menu->addAction(glyph(Close),"关闭未锁定的贴图",[this]{closeUnlocked();});
     menu->addAction(glyph(Join),"拼接长图",[this]{startLong();});
     auto stopScroll=menu->addAction(glyph(Stop),"停止自动拼接",[this]{
         if(longWindow) {longWindow->finishScroll();longWindow->showNormal();longWindow->raise();}
@@ -359,33 +372,99 @@ bool Studio::output(QWidget *parent,Output action,QImage frame) {
     return true;
 }
 
-void Studio::pin(QImage image) {
-    auto w=new PinWindow(image);
-    if(PixProfile::values().value("Action.Restore last closed#s.win").toObject().value("v").toObject().value("showOnTray").toBool())
-        connect(w,&PinWindow::closing,this,[this](const QImage &frame){lastPin=frame;});
+void Studio::restorePin() {
+    if(lastPin.isNull())return;
+    pin(std::exchange(lastPin,{}),std::exchange(lastWords,{}),std::exchange(lastTitle,{}));
+}
+void Studio::togglePins() {
+    if(pins.isEmpty())return;
+    bool reveal=std::any_of(pins.cbegin(),pins.cend(),[](auto w){return w && !w->isVisible();});
+    if(!reveal && !tray && !isVisible())showHome();
+    for(const auto &w:std::as_const(pins))if(w)w->setVisible(reveal);
+}
+void Studio::closeUnlocked() {
+    const auto snapshot=pins;
+    for(auto w:snapshot)if(w && !w->isLocked())w->close();
+}
+void Studio::pin(QImage image,PinWords words,QString caption) {
+    if(image.isNull())return;
+    auto w=new PinWindow(image,std::move(words));
+    if(!caption.isEmpty())w->setCaption(caption);
+    pins.append(w);
+    connect(w,&PinWindow::closing,this,[this,w](const QImage &frame){
+        lastPin=frame;lastWords=w->textPositions();lastTitle=w->caption();
+        pins.removeAll(w);
+    });
+    connect(w,&PinWindow::cycle,this,[this,w](int direction){
+        auto index=pins.indexOf(w);
+        if(index<0)return;
+        for(qsizetype step=1;step<pins.size();++step) {
+            auto next=pins.at((index+direction*step+pins.size())%pins.size());
+            if(next && next->isVisible()) {next->raise();next->activateWindow();break;}
+        }
+    });
+    connect(w,&PinWindow::isolate,this,[this,w]{
+        const bool othersVisible=std::any_of(pins.cbegin(),pins.cend(),[w](auto p){return p && p!=w && p->isVisible();});
+        for(auto p:std::as_const(pins))if(p && p!=w)p->setVisible(!othersVisible);
+    });
     connect(w,&QObject::destroyed,this,[this]{if(!tray && !active && !busy) show();});
     connect(w,&PinWindow::action,this,[this,w](Output action,QImage frame){output(w,action,frame);});
     connect(w,&PinWindow::edit,this,[this](QImage frame){editor(frame,true);});
     w->show();
 }
 void Studio::clipboardPin() {
+    if(pasteWindow) {pasteWindow->raise();pasteWindow->activateWindow();return;}
+    if(!qApp->platformName().startsWith("wayland") || qApp->focusWindow()) {
+        readClipboard();return;
+    }
+    // The compositor offers the selection to the keyboard-focused client.
+    // Wait for the enter event before asking Qt for any clipboard data.
+    auto prompt=new QDialog(this,Qt::Dialog|Qt::FramelessWindowHint);
+    pasteWindow=prompt;
+    prompt->setWindowTitle("AstraShot · 剪贴板贴图");
+    prompt->setAttribute(Qt::WA_DeleteOnClose);
+    auto row=new QHBoxLayout(prompt);
+    row->setContentsMargins(12,10,12,10);
+    auto paste=button("贴出剪贴板内容",Pin,"primary",[this,prompt]{
+        if(!prompt->isVisible() || prompt->property("reading").toBool())return;
+        prompt->setProperty("reading",true);
+        readClipboard();
+        prompt->accept();
+    });
+    row->addWidget(paste);
+    row->addWidget(actionButton(Close,"取消",[prompt]{prompt->reject();}));
+    connect(prompt,&QDialog::rejected,this,[this]{if(!tray && pins.isEmpty())showHome();});
+    connect(qApp,&QGuiApplication::focusWindowChanged,prompt,[paste,prompt](QWindow *window){
+        if(!window || window!=prompt->windowHandle())return;
+        QTimer::singleShot(0,prompt,[paste,prompt]{
+            if(prompt->isVisible() && prompt->isActiveWindow())paste->click();
+        });
+    });
+    prompt->show();
+    prompt->activateWindow();
+}
+void Studio::readClipboard() {
     auto image=qApp->clipboard()->image();
+    if(image.isNull()) {
+        const auto mime=qApp->clipboard()->mimeData();
+        if(mime && mime->hasUrls()) {
+            const auto files=mime->urls();
+            if(!files.isEmpty() && files.first().isLocalFile())
+                image=loadPicture(files.first().toLocalFile());
+        }
+    }
+    PinWords words;
     if (image.isNull()) {
         auto text=qApp->clipboard()->text();
-        if(text.trimmed().isEmpty()) {showHome();QMessageBox::information(this,"剪贴板","请先复制一张图片或一段文字。");return;}
-        QFont f=font();f.setPixelSize(18);
-        auto flags=Qt::TextWordWrap|Qt::AlignLeft|Qt::AlignTop;
-        auto area=QFontMetrics(f).boundingRect(QRect(0,0,620,4000),flags,text);
-        if(area.height()>8000 || area.width()>4000) {
+        if(text.trimmed().isEmpty()) {showHome();QMessageBox::information(this,"剪贴板","请先复制一张图片、一段文字或一个色值。");return;}
+        image=pinColorCard(text,font(),&words);
+        if(image.isNull())image=pinNote(text,font(),&words);
+        if(image.isNull()) {
             showHome();QMessageBox::information(this,"文字过长","请缩短需要贴出的文字。");return;
         }
-        image=QImage(area.size()+QSize(44,44),QImage::Format_RGB32);
-        image.fill(QColor("#fffbe5"));
-        QPainter p(&image);p.setFont(f);p.setPen(QColor("#20333c"));
-        p.drawText(image.rect().adjusted(22,22,-22,-22),flags,text);
     }
     image.setDevicePixelRatio(1);
-    pin(image);
+    pin(image,std::move(words));
 }
 
 void Studio::refresh() {

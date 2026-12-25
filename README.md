@@ -4,7 +4,7 @@
 
 ## 在 KDE Plasma 安装
 
-Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.1.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.2.1_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
 
 ## 从源码构建
 
@@ -46,6 +46,10 @@ Wayland 使用 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-por
 - Shift+1 切换矩形和椭圆，Shift+2 到 Shift+8 依次是直线、箭头、编号、画笔、荧光笔、马赛克、文字。Shift+0 开启聚光灯。工具下方可选颜色和粗细。V 选中标注后可修改颜色和粗细，按 Delete 删除。文字直接在图上输入，Enter 确认，Shift+Enter 换行，V 模式下双击文字可修改。Ctrl+Z 撤销，Ctrl+Y 重做。
 - 双击选区、Enter 或 Ctrl+C 复制。Ctrl+S 保存 PNG 或 JPEG。Ctrl+Shift+S 快速保存 PNG。Ctrl+T 贴图。E 打开本地 OCR 校对窗口，L 开始长截图。
 
+选中标注后可拖动控制点改变尺寸，用顶部手柄旋转。按住 Shift 以 15° 为单位旋转，按 Alt 加左右键每次旋转 1°。按 Ctrl+D 复制，方向键微移。文字支持字体、底色、描边、粗体、斜体和下划线。方括号键可微调线宽、字号和效果强度。
+
+Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，可用不透明实心矩形，导出后再检查一遍。
+
 ### GIF 与 MP4 短录屏
 
 从主窗口、系统托盘、应用菜单或截图选区的 G 键进入短录屏。点击「选择画面」后，Wayland 由 [XDG ScreenCast Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) 让本人选择一个屏幕或窗口。程序只将该次授权的连接和视频节点交给 GStreamer，不保存下次免确认的授权令牌。关闭共享、取消或拒绝授权后不会自动切换到其他桌面来源。X11 复用 Qt 原生 QScreen，选用鼠标所在的屏幕。
@@ -59,7 +63,19 @@ Wayland 使用 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-por
 
 ### 贴图和文字识别
 
-拖动贴图移动，滚轮缩放，Ctrl 或 Shift 加滚轮调整不透明度，L 锁定位置，0 恢复原大小，R 旋转，E 提取文字，Esc 关闭。悬停工具栏和右键菜单可执行编辑、复制、保存等操作。双击关闭未锁定贴图。Wayland 的置顶、移动和窗口位置最终由合成器控制。
+复制图片、图片文件、文字或颜色值后，在主窗口按 Ctrl+2 贴出。颜色支持 #RGB、#RRGGBB 和 rgb(10, 131, 120)。色卡上能直接复制十六进制或 RGB 值。
+
+| 操作 | 用法 |
+| --- | --- |
+| 直接选字 | 按 I 启动本地识别，拖选后按 Ctrl+C。双击选一行，Ctrl+A 全选。再次按 I 退出。纯文字贴图自带选字功能 |
+| 移动和缩放 | 拖动贴图，选字时按住 Alt 拖动。滚轮缩放，Ctrl 或 Shift 加滚轮调整不透明度。X11 上可用方向键微移 |
+| 标注和命名 | Space 进入标注，E 打开文字识别窗口，F2 设置名称 |
+| 多张贴图 | Tab 或 Shift+Tab 切换，V 单独显示或恢复。Ctrl+Shift+2 隐藏或显示全部。也可从托盘恢复 |
+| 锁定和关闭 | L 锁定，T 切换置顶，0 恢复原大小，R 旋转。Esc 退出选字或关闭贴图。Alt+2 关闭所有未锁定贴图，Ctrl+3 恢复最近关闭的一张 |
+
+在 Wayland 上首次通过快捷方式贴图时，程序会先等窗口获得焦点再读取剪贴板。如果桌面系统未主动切换焦点，点击提示窗口即可。
+
+切换、恢复与关闭快捷键需要贴图或主窗口处于活动状态。最近关闭的贴图仅在当前进程保留。Wayland 的置顶、移动和窗口位置最终由合成器控制。
 
 识别由本机 Tesseract 进程执行。程序将 PNG 数据通过标准输入交给识别器，从标准输出接收文字，默认语言为简体中文和英语。可在识别窗口校对、选择和复制。程序不需要在线识别服务。
 

@@ -3,6 +3,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QColorDialog>
+#include <QComboBox>
+#include <QFontDatabase>
+#include <QSpinBox>
 #include <QTextBlock>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -15,10 +18,36 @@
 namespace {
 constexpr int Left=1,Right=2,Top=4,Bottom=8;
 const QColor accent("#10dbbb");
-constexpr int steps[]={2,3,5,8};
+constexpr int TurnHandle=8;
+bool freehand(Tool tool) {return tool==Tool::Pen || tool==Tool::Highlight;}
+bool isEffect(Tool tool) {return tool==Tool::Mosaic || tool==Tool::Blur;}
+bool isAxis(Tool tool) {return tool==Tool::Line || tool==Tool::Arrow;}
+bool proportional(Tool tool) {return tool==Tool::Text || tool==Tool::Index;}
+bool showHandle(const Mark &m,const QSizeF &extent,int id) {
+    if(isAxis(m.tool)) return id<2;
+    if(qMax(extent.width(),extent.height())<15) return false;
+    if(id==TurnHandle) return true;
+    if(proportional(m.tool)) return !(id%2);
+    if(extent.height()<15) return id==3 || id==7;
+    if(extent.width()<15) return id==1 || id==5;
+    return true;
+}
+QPointF atHandle(QRectF box,int id) {
+    const auto center=box.center();
+    switch(id) {
+    case 0:return box.topLeft();
+    case 1:return {center.x(),box.top()};
+    case 2:return box.topRight();
+    case 3:return {box.right(),center.y()};
+    case 4:return box.bottomRight();
+    case 5:return {center.x(),box.bottom()};
+    case 6:return box.bottomLeft();
+    default:return {box.left(),center.y()};
+    }
+}
 const QStringList defaultSwatches={"#f24b4e","#ff9c30","#f4e239","#13bb9e","#2887ef","#955ee9","#182535","#ffffff"};
 const QStringList tips={"移动选区或标注  V","矩形  Shift+1","椭圆  O","直线  Shift+2","箭头  Shift+3",
-                       "编号  Shift+4","画笔  Shift+5","荧光笔  Shift+6","马赛克  Shift+7","文字  Shift+8","聚光灯  Shift+0"};
+                       "编号  Shift+4","画笔  Shift+5","荧光笔  Shift+6","马赛克  Shift+7","文字  Shift+8","聚光灯  Shift+0","模糊  Shift+9"};
 int clamp(int n,int a,int b) { return qBound(a,n,qMax(a,b)); }
 }
 
@@ -39,14 +68,23 @@ Canvas::Canvas(QImage frame,bool selectAll):image(std::move(frame)) {
         ink=QColor("#"+profile.value("MarkBar.Common.Color").toString());
         swatches[0]=ink.name();
     }
+    for(int i=0;i<tips.size();++i) presets[Tool(i)].tool=Tool(i);
     auto addWidth=[&](Tool id,QString name) {
-        auto key="MarkBar."+name+".PenWidth";
-        if(profile.contains(key)) penWidths[id]=profile.value(key).toInt(3);
+        presets[id].weight=profile.value("MarkBar."+name+".PenWidth").toInt(3);
     };
     addWidth(Tool::Box,"Geometry");addWidth(Tool::Oval,"Geometry");
     addWidth(Tool::Line,"BrokenLine");addWidth(Tool::Arrow,"Arrow");
     addWidth(Tool::Pen,"Pencil");addWidth(Tool::Index,"Serial");
     addWidth(Tool::Mosaic,"Mosaic");
+    presets[Tool::Box].radius=profile.value("MarkBar.Geometry.RectRoundRadius").toDouble(-1);
+    for(auto id:{Tool::Box,Tool::Oval}) presets[id].filled=profile.value("MarkBar.Geometry.Filling").toBool();
+    auto &text=presets[Tool::Text];
+    text.textBackground=profile.value("MarkBar.Text.Background").toBool();
+    text.textOutline=profile.value("MarkBar.Text.Outline").toBool();
+    text.textSize=profile.value("MarkBar.Text.Size").toDouble(16.5);
+    presets[Tool::Mosaic].mosaicSize=profile.value("MarkBar.Mosaic.MosaicStrength").toDouble(15);
+    presets[Tool::Blur].mosaicSize=12;
+    presets[Tool::Blur].weight=24;
     lensEnabled=QSettings().value("lens",true).toBool();
     actions();
     setTool(Tool::Select);
@@ -54,6 +92,7 @@ Canvas::Canvas(QImage frame,bool selectAll):image(std::move(frame)) {
 
 void Canvas::actions() {
     bar=strip(this);
+    bar->setAttribute(Qt::WA_NoMousePropagation);
     for (int i=0;i<tips.size();++i) {
         auto b=actionButton(Icon(i+1),tips[i],[this,i]{setTool(tool==Tool(i)?Tool::Select:Tool(i));});
         b->setCheckable(true);
@@ -69,73 +108,187 @@ void Canvas::actions() {
            <<actionButton(Close,"取消  Esc",[this]{close();})
            <<actionButton(Check,"复制并关闭  Enter",[this]{emit requested(Output::Copy);},true);
     for(auto *b:buttons) b->setParent(bar);
+    for(int i=0;i<3;++i) {
+        auto divider=new QWidget(bar);
+        divider->setStyleSheet("background:#dce8ec;");
+        divider->resize(1,21);
+        dividers<<divider;
+    }
     options=strip(this);
+    options->setAttribute(Qt::WA_NoMousePropagation);
+    options->setAccessibleName("标注样式");
     auto row=new QHBoxLayout(options);
-    row->setSpacing(4);
+    row->setSizeConstraint(QLayout::SetNoConstraint);
+    row->setSpacing(8);
     row->setContentsMargins(10,6,10,6);
+    auto group=[row](QWidget *&widget) {
+        widget=new QWidget;
+        auto items=new QHBoxLayout(widget);
+        items->setContentsMargins(0,0,0,0);items->setSpacing(3);
+        row->addWidget(widget);
+        return items;
+    };
+    auto paletteRow=group(palette);
     for(const auto &hex:swatches) {
         auto b=new QPushButton;
-        b->setToolTip(hex.toUpper());
-        b->setAccessibleName(hex);
-        b->setFixedSize(23,23);
-        b->setFocusPolicy(Qt::NoFocus);
-        b->setCursor(Qt::PointingHandCursor);
+        b->setToolTip(hex.toUpper());b->setAccessibleName(hex);
+        b->setFixedSize(21,21);
+        b->setFocusPolicy(Qt::NoFocus);b->setCursor(Qt::PointingHandCursor);
         b->setCheckable(true);
-        b->setStyleSheet("QPushButton{background:"+hex+";border:1px solid #c7d8dc;border-radius:11px;padding:0;}"
-                         "QPushButton:checked{border:3px solid #29515b;}");
-        connect(b,&QPushButton::clicked,this,[this,hex]{ink=QColor(hex);applyStyle();});
-        row->addWidget(b);
-        colors<<b;
+        b->setStyleSheet("QPushButton{background:"+hex+";border:1px solid #cfdee3;border-radius:10px;padding:0;}"
+                         "QPushButton:checked{border:3px solid #224952;} QPushButton:hover{border:2px solid #13b49c;}");
+        connect(b,&QPushButton::clicked,this,[this,hex]{changeColor(QColor(hex));});
+        paletteRow->addWidget(b);colors<<b;
     }
-    row->addWidget(actionButton(Plus,"自定义颜色",[this]{
-        auto c=QColorDialog::getColor(ink,this,"标注颜色");
-        if (c.isValid()) {ink=c;applyStyle();}
-    }));
-    for(int w:steps) {
-        auto b=actionButton(Minus,QString("粗细 %1").arg(w),[this,w]{
-            auto target=current>=0?marks[current].tool:tool;
-            if(target==Tool::Text) {
-                customizedText=true;
-                if(current>=0) marks[current].textSize=0;
-            }
-            if(target==Tool::Mosaic && current>=0) marks[current].mosaicSize=0;
-            weight=w;
-            if(!penWidths.isEmpty()) penWidths[target]=w;
-            applyStyle();
+    custom=actionButton(Plus,"自定义颜色",[this]{
+        auto c=QColorDialog::getColor(current<0?ink:marks.at(current).ink,this,"标注颜色");
+        if(c.isValid()) changeColor(c);
+    });
+    custom->setFixedSize(27,27);paletteRow->addWidget(custom);
+    auto spin=[this](QString id,QString tip){
+        auto edit=new QSpinBox;
+        edit->setObjectName(id);edit->setAccessibleName(tip);edit->setToolTip(tip);
+        edit->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        edit->setAlignment(Qt::AlignCenter);edit->setKeyboardTracking(false);
+        edit->setFocusPolicy(Qt::ClickFocus);
+        edit->setStyleSheet("QSpinBox{font-size:13px;background:#edf5f6;border:1px solid transparent;padding:1px;border-radius:8px;}"
+                            "QSpinBox:focus{border-color:#14b69e;background:white;}");
+        edit->setFixedSize(59,30);
+        edit->installEventFilter(this);
+        return edit;
+    };
+    auto sizes=group(sizeTools);
+    sizeTitle=label("线宽","hint");
+    sizes->addWidget(sizeTitle);
+    sizeEdit=spin("markSize","调整数值  [ / ]");
+    auto less=actionButton(Minus,"减小  [",[this]{sizeEdit->stepDown();});
+    auto more=actionButton(Plus,"增大  ]",[this]{sizeEdit->stepUp();});
+    less->setFixedSize(24,28);more->setFixedSize(24,28);
+    sizes->addWidget(less);sizes->addWidget(sizeEdit);sizes->addWidget(more);
+    connect(sizeEdit,&QSpinBox::valueChanged,this,&Canvas::changeSize);
+
+    auto toggle=[this](QHBoxLayout *layout,QString text,QString tip,bool Mark::*property) {
+        auto b=new QPushButton(text);
+        b->setObjectName("icon");b->setCheckable(true);
+        b->setFocusPolicy(Qt::NoFocus);b->setCursor(Qt::PointingHandCursor);
+        b->setToolTip(tip);b->setAccessibleName(tip);
+        b->setFixedSize(text.size()==1?28:40,30);
+        connect(b,&QPushButton::clicked,this,[this,property](bool on){
+            changeStyle([=](Mark &m){m.*property=on;});
         });
-        QPixmap pix(38,38);
-        pix.fill(Qt::transparent);
-        QPainter p(&pix);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);p.setBrush(QColor("#203542"));p.drawEllipse(QPoint(19,19),w*2,w*2);
-        p.end();
-        b->setIcon(QIcon(pix));
-        b->setCheckable(true);
-        b->setFixedSize(28,28);
-        widths<<b;
-        row->addWidget(b);
+        layout->addWidget(b);return b;
+    };
+    auto shapes=group(shapeTools);
+    fill=toggle(shapes,"填充","实心填充",&Mark::filled);
+    radius=spin("markRadius","矩形圆角半径");radius->setRange(0,200);radius->setPrefix("R ");
+    shapes->addWidget(radius);
+    connect(radius,&QSpinBox::valueChanged,this,[this](int n){changeStyle([n](Mark &m){m.radius=n;});});
+    auto textRow=group(textTools);
+    family=new QComboBox;
+    family->setAccessibleName("文字字体");family->setToolTip("文字字体");
+    family->setFixedSize(121,30);family->setFocusPolicy(Qt::NoFocus);
+    family->setStyleSheet("QComboBox{font-size:13px;padding:2px 6px;background:#edf5f6;border:none;border-radius:8px;}");
+    family->addItems(QFontDatabase::families());
+    textRow->addWidget(family);
+    connect(family,&QComboBox::activated,this,[this](int i){
+        changeStyle([name=family->itemText(i)](Mark &m){m.family=name;});
+    });
+    bold=toggle(textRow,"B","加粗",&Mark::bold);
+    italic=toggle(textRow,"I","斜体",&Mark::italic);
+    underline=toggle(textRow,"U","下划线",&Mark::underline);
+    bold->setStyleSheet("font-weight:700;");
+    italic->setStyleSheet("font-style:italic;");
+    underline->setStyleSheet("text-decoration:underline;");
+    background=toggle(textRow,"底色","文字底色",&Mark::textBackground);
+    outline=toggle(textRow,"描边","文字描边",&Mark::textOutline);
+    auto objects=group(objectTools);
+    rotate=actionButton(Rotate,"旋转 90°   Alt + ← / → 精调",[this]{turn(90);});
+    auto copy=actionButton(Copy,"复制标注  Ctrl+D",[this]{duplicate();});
+    auto drop=actionButton(Trash,"删除标注  Delete",[this]{removeCurrent();});
+    drop->setIcon(glyph(Trash,"#c3404a"));
+    for(auto b:{rotate,copy,drop}) {b->setFixedSize(29,29);objects->addWidget(b);}
+}
+
+void Canvas::syncStyle() {
+    const Mark &m=current<0?presets[tool]:marks.at(current);
+    const bool text=m.tool==Tool::Text,effect=isEffect(m.tool),spot=m.tool==Tool::Spotlight;
+    const auto color=current<0?ink:m.ink;
+    const bool tight=width()<(text?830:630);
+    palette->setVisible(!effect && !spot);
+    bool fromPalette=false;
+    for(int i=0;i<colors.size();++i) {
+        bool chosen=QColor(swatches[i])==color;
+        colors[i]->setChecked(chosen);
+        colors[i]->setVisible(!tight || i<3 || chosen);
+        fromPalette|=chosen;
     }
-    options->adjustSize();
+    custom->setIcon(glyph(Plus,fromPalette || color.lightness()>155?QColor("#29434e"):Qt::white));
+    custom->setStyleSheet(fromPalette?QString():"QPushButton#icon{background:"+color.name()+";border:1px solid #abc3cb;}");
+    sizeTools->setVisible(!spot);sizeTitle->setVisible(!tight);
+    sizeTitle->setText(text?"字号":m.tool==Tool::Blur?"半径":effect?"色块":"线宽");
+    QSignalBlocker a(sizeEdit),b(radius);
+    sizeEdit->setRange(text?4:1,text?300:effect?160:150);
+    sizeEdit->setSuffix(text?" pt":" px");
+    sizeEdit->setValue(qRound(text?m.textSize:effect?m.mosaicSize:m.weight));
+    shapeTools->setVisible(m.tool==Tool::Box || m.tool==Tool::Oval);
+    fill->setChecked(m.filled);
+    radius->setVisible(m.tool==Tool::Box);
+    radius->setValue(qRound(m.radius<0?m.weight:m.radius));
+    textTools->setVisible(text);
+    if(text) {
+        family->setCurrentText(m.font().family());family->setVisible(width()>=700);
+        bold->setChecked(m.bold);italic->setChecked(m.italic);underline->setChecked(m.underline);
+        background->setChecked(m.textBackground);outline->setChecked(m.textOutline);
+    }
+    objectTools->setVisible(current>=0 && width()>=(text?585:525));
+    rotate->setVisible(!isAxis(m.tool));
+    // Resolve nested layouts before positioning the floating strip. Changes
+    // in font, active tool or viewport width can hide entire groups.
+    for(auto group:{palette,sizeTools,shapeTools,textTools,objectTools})
+        if(!group->isHidden()) group->layout()->activate();
+    options->layout()->invalidate();
+    options->resize(options->sizeHint());
+    options->layout()->activate();
 }
 
 void Canvas::setTool(Tool next) {
-    if (drag!=Idle) return;
+    if(drag!=Idle) return;
     if(input) finishText(true);
-    tool=next;
-    if(!penWidths.isEmpty()) weight=penWidths.value(next,3);
-    current=-1;
+    tool=next;current=-1;
     for(int i=0;i<tips.size();++i) buttons[i]->setChecked(i==int(tool));
-    for(int i=0;i<colors.size();++i) colors[i]->setChecked(QColor(swatches[i])==ink);
-    for(int i=0;i<widths.size();++i) widths[i]->setChecked(steps[i]==weight);
-    positionTools();
-    update();
+    positionTools();update();
 }
-void Canvas::applyStyle() {
-    if(current<0) {setTool(tool);return;}
+void Canvas::changeStyle(const std::function<void(Mark &)> &change) {
+    if(drag!=Idle) return;
+    const auto target=current<0?tool:marks.at(current).tool;
+    change(presets[target]);
+    if(current>=0) {change(marks[current]);commit();}
+    else {syncStyle();update();}
+}
+void Canvas::changeColor(QColor color) {
+    ink=color;
+    changeStyle([color](Mark &m){m.ink=color;});
+}
+void Canvas::changeSize(int value) {
+    changeStyle([value](Mark &m){
+        if(m.tool==Tool::Text) m.textSize=value;
+        else if(isEffect(m.tool)) m.mosaicSize=value;
+        else m.weight=value;
+    });
+}
+void Canvas::duplicate() {
+    if(current<0) return;
+    Mark copy=marks.at(current);copy.translate({12,12});
+    marks<<copy;current=int(marks.size())-1;commit();
+}
+void Canvas::removeCurrent() {
+    if(current<0) return;
+    marks.removeAt(current);current=-1;commit();
+}
+void Canvas::turn(qreal degrees) {
+    if(current<0 || isAxis(marks.at(current).tool)) return;
     auto &m=marks[current];
-    m.ink=ink;m.weight=weight;
-    for(int i=0;i<colors.size();++i) colors[i]->setChecked(QColor(swatches[i])==ink);
-    for(int i=0;i<widths.size();++i) widths[i]->setChecked(steps[i]==weight);
+    m.angle=std::remainder(m.angle+degrees,360.);
     commit();
 }
 
@@ -177,19 +330,35 @@ void Canvas::positionTools() {
     auto r=viewRect(selection).intersected(rect());
     bool visible=showTools && !input && !r.isEmpty() && drag==Idle;
     bar->setVisible(visible);
-    options->setVisible(visible && (tool!=Tool::Select || current>=0) && tool!=Tool::Spotlight);
+    options->setVisible(visible && (current>=0 || (tool!=Tool::Select && tool!=Tool::Spotlight)));
     if(!visible) return;
-    buttons[11]->setEnabled(undoList.size()>1);
-    buttons[12]->setEnabled(!redoList.empty());
-    int columns=qMin(int(buttons.size()),qMax(1,(width()-36)/37));
-    if (columns<buttons.size() && columns>=10) columns=10;
-    for(int i=0;i<buttons.size();++i)
-        buttons[i]->move(7+i%columns*37,7+i/columns*37);
-    bar->resize(11+37*columns,11+37*((int(buttons.size())+columns-1)/columns));
+    if(!options->isHidden()) syncStyle();
+    buttons[tips.size()]->setEnabled(undoList.size()>1);
+    buttons[tips.size()+1]->setEnabled(!redoList.empty());
+    auto order=buttons;
+    order.move(int(Tool::Blur),int(Tool::Mosaic)+1);
+    const int count=int(order.size());
+    const bool single=width()>=count*37+60;
+    int columns=single?count:qBound(1,(width()-32)/37,11);
+    int gap=0,section=0;
+    for(auto divider:dividers) divider->hide();
+    for(int i=0;i<count;++i) {
+        if(single && (i==int(tips.size()) || i==int(tips.size())+2 || i==count-2)) {
+            auto divider=dividers[section++];
+            divider->move(10+i*37+gap,14);divider->show();gap+=10;
+        }
+        order[i]->move(7+i%columns*37+gap,7+i/columns*37);
+    }
+    bar->resize(11+37*columns+gap,11+37*((count+columns-1)/columns));
     const int total=bar->height()+(options->isHidden()?0:options->height()+6);
     int x=clamp(qRound(r.right())-bar->width(),10,width()-bar->width()-10);
     int y=qRound(r.bottom())+13;
     if(y+total>height()-10) y=(r.top()>total+16)?qRound(r.top())-total-12:height()-total-13;
+    if(current>=0) {
+        const auto &m=marks.at(current);
+        auto bounds=viewRect(m.rotation().mapRect(m.bounds())).adjusted(-10,-42,10,10);
+        if(bounds.intersects(QRectF(x,y,bar->width(),total)) && bounds.top()>total+16) y=10;
+    }
     bar->move(x,qMax(8,y));
     options->move(clamp(x+bar->width()-options->width(),8,width()-options->width()-8),
                   bar->geometry().bottom()+7);
@@ -200,6 +369,118 @@ int Canvas::edgeAt(QPointF pos) const {
     auto x=pos.x(),y=pos.y();
     return (qAbs(x-box.left())<8?Left:qAbs(x-box.right())<8?Right:0)
           |(qAbs(y-box.top())<8?Top:qAbs(y-box.bottom())<8?Bottom:0);
+}
+
+int Canvas::markAt(QPointF pos) const {
+    // Brush strokes must still be able to start on top of each other.
+    // Switch to Select to move a freehand stroke.
+    if(freehand(tool) || !viewRect(selection).contains(pos)) return -1;
+    const QPointF pixel=(pos-origin)/scale;
+    for(int i=int(marks.size())-1;i>=0;--i) {
+        const auto &m=marks.at(i);
+        if((tool==Tool::Select || tool==m.tool) && m.hit(pixel,5/scale)) return i;
+    }
+    return -1;
+}
+QPointF Canvas::handlePos(const Mark &m,int id) const {
+    if(isAxis(m.tool)) return origin+(id==0?m.start:m.end)*scale;
+    auto point=atHandle(m.bounds(),id==TurnHandle?1:id);
+    if(id==TurnHandle) point.ry()-=29/scale;
+    return origin+m.rotation().map(point)*scale;
+}
+int Canvas::handleAt(QPointF pos) const {
+    if(current<0) return -1;
+    const auto &m=marks.at(current);
+    if(!isAxis(m.tool) && m.bounds().isEmpty()) return -1;
+    const auto extent=m.bounds().size()*scale;
+    int closest=-1;
+    qreal distance=8;
+    for(int i=0;i<(isAxis(m.tool)?2:9);++i) {
+        if(!showHandle(m,extent,i)) continue;
+        qreal d=QLineF(pos,handlePos(m,i)).length();
+        if(d<distance) {closest=i;distance=d;}
+    }
+    return closest;
+}
+void Canvas::drawHandles(QPainter &p,const Mark &m) const {
+    if(!isAxis(m.tool) && m.bounds().isEmpty()) return;
+    const auto extent=m.bounds().size()*scale;
+    if(!isAxis(m.tool) && !showHandle(m,extent,TurnHandle)) return;
+    const QColor teal("#007e77");
+    p.save();
+    p.setBrush(Qt::NoBrush);
+    if(!isAxis(m.tool)) {
+        QPolygonF border;
+        for(int i:{0,2,4,6}) border<<handlePos(m,i);
+        p.setPen(QPen(QColor(255,255,255,215),2));p.drawPolygon(border);
+        p.setPen(QPen(teal,1.4,Qt::DashLine));p.drawPolygon(border);
+        const auto pivot=handlePos(m,TurnHandle);
+        p.setPen(QPen(teal,1.5));p.drawLine(handlePos(m,1),pivot);
+        p.setBrush(Qt::white);p.drawEllipse(pivot,10.,10.);
+        glyph(Rotate,teal).paint(&p,QRect(pivot.toPoint()-QPoint(7,7),QSize(14,14)));
+        if(drag==TurnMark) {
+            auto tag=QRectF(pivot+QPointF(16,-12),QSizeF(54,24));
+            p.setPen(Qt::NoPen);p.setBrush(QColor("#163b46"));p.drawRoundedRect(tag,8,8);
+            p.setPen(Qt::white);p.drawText(tag,Qt::AlignCenter,QString::number(qRound(m.angle))+"°");
+        }
+    }
+    p.setPen(QPen(teal,1.8));p.setBrush(Qt::white);
+    for(int i=0;i<(isAxis(m.tool)?2:8);++i) {
+        if(!showHandle(m,extent,i)) continue;
+        p.drawEllipse(handlePos(m,i),4.6,4.6);
+    }
+    p.restore();
+}
+void Canvas::transformMark(QPointF pos,bool snap) {
+    auto &m=marks[current];
+    m=preview;
+    const QRectF before=preview.bounds();
+    if(drag==TurnMark) {
+        const auto center=origin+before.center()*scale;
+        if(QLineF(pos,center).length()<2) return;
+        double angle=preview.angle+QLineF(center,dragOrigin).angle()-QLineF(center,pos).angle();
+        m.angle=std::remainder(snap?qRound(angle/15.)*15.:angle,360.);
+        return;
+    }
+    if(isAxis(m.tool)) {
+        auto &endpoint=handle==0?m.start:m.end;
+        auto fixed=handle==0?m.end:m.start;
+        endpoint+=point-anchor;
+        if(snap) {
+            QLineF axis(fixed,endpoint);
+            axis.setAngle(15.*qRound(axis.angle()/15.));
+            endpoint=axis.p2();
+        }
+        return;
+    }
+    const auto turn=preview.rotation(),inverse=turn.inverted();
+    const auto delta=inverse.map((pos-origin)/scale)-inverse.map((dragOrigin-origin)/scale);
+    const auto fixed=atHandle(before,(handle+4)%8);
+    auto corner=atHandle(before,handle);
+    QRectF box=before;
+    if(corner.x()<fixed.x()) box.setLeft(qMin(corner.x()+delta.x(),fixed.x()-2));
+    if(corner.x()>fixed.x()) box.setRight(qMax(corner.x()+delta.x(),fixed.x()+2));
+    if(corner.y()<fixed.y()) box.setTop(qMin(corner.y()+delta.y(),fixed.y()-2));
+    if(corner.y()>fixed.y()) box.setBottom(qMax(corner.y()+delta.y(),fixed.y()+2));
+    if(proportional(m.tool) || (snap && handle%2==0)) {
+        qreal ratio=QLineF(fixed,atHandle(box,handle)).length()/QLineF(fixed,corner).length();
+        if(m.tool==Tool::Text) m.textSize=qBound(4.,qreal(qRound(m.textSize*ratio)),300.);
+        else if(m.tool==Tool::Index) m.weight=qBound(1.,qreal(qRound(((11+2*m.weight)*ratio-11)/2)),150.);
+        else box=QRectF(fixed,fixed+(corner-fixed)*ratio).normalized();
+    }
+    if(!proportional(m.tool)) {
+        if(m.path.isEmpty()) {m.start=box.topLeft();m.end=box.bottomRight();}
+        else {
+            QTransform resize;
+            resize.translate(box.x(),box.y()).scale(box.width()/before.width(),box.height()/before.height())
+                  .translate(-before.x(),-before.y());
+            m.path=resize.map(m.path);m.start=m.path.first();m.end=m.path.last();
+        }
+    }
+    // The opposite control stays fixed in image coordinates, even after
+    // rotating or remeasuring a text label.
+    const auto lock=atHandle(m.bounds(),(handle+4)%8);
+    m.translate(turn.map(fixed)-m.rotation().map(lock));
 }
 
 void Canvas::drawLens(QPainter &p) const {
@@ -258,10 +539,7 @@ void Canvas::paintEvent(QPaintEvent *) {
         p.setBrush(Qt::white);
         for(int i=0;i<3;++i) for(int j=0;j<3;++j) if(i!=1 || j!=1)
             p.drawEllipse(box.topLeft()+QPointF(i*box.width()/2,j*box.height()/2),4.,4.);
-        if(current>=0 && current<marks.size()) {
-            p.setPen(QPen(accent,1.5,Qt::DashLine));p.setBrush(Qt::NoBrush);
-            p.drawRect(viewRect(marks[current].bounds()).adjusted(-4,-4,4,4));
-        }
+        if(current>=0 && !input) drawHandles(p,marks.at(current));
         auto text=QString("%1 × %2 px").arg(selection.width()).arg(selection.height());
         const int w=p.fontMetrics().horizontalAdvance(text)+24;
         auto tag=QRect(clamp(qRound(box.x()),8,width()-w-8),clamp(qRound(box.y())-38,8,height()-40),w,28);
@@ -281,6 +559,7 @@ void Canvas::addText(int index) {
     editing=index;
     if(index>=0) preview=marks.at(index);
     textPanel=strip(this);
+    textPanel->setAttribute(Qt::WA_NoMousePropagation);
     auto col=new QVBoxLayout(textPanel);
     col->setContentsMargins(9,9,9,7);col->setSpacing(5);
     input=new QPlainTextEdit;
@@ -289,9 +568,11 @@ void Canvas::addText(int index) {
     input->setPlaceholderText("输入标注文字");
     input->setTabChangesFocus(false);
     input->setLineWrapMode(QPlainTextEdit::NoWrap);
-    input->setStyleSheet(QString("QPlainTextEdit {background:%1;color:%2;border:none;font-size:%3px;font-weight:600;}")
-        .arg(preview.ink.lightness()>180?"#263c45":"#f3f7f7",preview.ink.name())
-        .arg(qBound(15,qRound((preview.textSize>0?preview.textSize*logicalDpiY()/72.:10+preview.weight*4)*scale),36)));
+    auto font=preview.font();
+    font.setPixelSize(qBound(15,qRound(font.pixelSize()*scale),36));
+    input->setFont(font);
+    input->setStyleSheet(QString("QPlainTextEdit {background:%1;color:%2;border:none;}")
+        .arg(preview.ink.lightness()>180?"#263c45":"#f3f7f7",preview.ink.name()));
     col->addWidget(input);
     auto controls=new QHBoxLayout;
     controls->addWidget(label("Enter 确认   ·   Shift+Enter 换行","hint"));
@@ -308,6 +589,15 @@ void Canvas::addText(int index) {
     positionTools();update();
 }
 bool Canvas::eventFilter(QObject *watched,QEvent *event) {
+    if((watched==sizeEdit || watched==radius) && event->type()==QEvent::KeyPress) {
+        auto edit=static_cast<QSpinBox*>(watched);
+        const int key=static_cast<QKeyEvent*>(event)->key();
+        if(key==Qt::Key_Return || key==Qt::Key_Enter || key==Qt::Key_Escape) {
+            if(key==Qt::Key_Escape) edit->setValue(edit->value());
+            else edit->interpretText();
+            setFocus();return true;
+        }
+    }
     if(watched==input && event->type()==QEvent::KeyPress) {
         auto k=static_cast<QKeyEvent*>(event);
         if(k->key()==Qt::Key_Escape) {finishText(false);return true;}
@@ -325,7 +615,7 @@ void Canvas::finishText(bool keep) {
     if(keep && !text.trimmed().isEmpty()) {
         preview.text=text;
         if(editing>=0) marks[editing]=preview;
-        else marks<<preview;
+        else {marks<<preview;current=int(marks.size())-1;}
         commit();
     }
     editing=-1;
@@ -335,6 +625,7 @@ void Canvas::finishText(bool keep) {
 void Canvas::mousePressEvent(QMouseEvent *e) {
     if (drag!=Idle) return;
     if (input) {finishText(e->button()==Qt::LeftButton);return;}
+    setFocus(Qt::MouseFocusReason);
     if (e->button()==Qt::RightButton) {
         if (tool!=Tool::Select || current>=0) setTool(Tool::Select);
         else if (!selection.isEmpty()) {selection={};positionTools();update();}
@@ -348,6 +639,13 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
     if (e->button()!=Qt::LeftButton) return;
     original=selection;
     anchor=point=toPixel(e->position());
+    dragOrigin=e->position();
+    handle=handleAt(dragOrigin);
+    if(handle>=0) {
+        preview=marks.at(current);
+        drag=handle==TurnHandle?TurnMark:ResizeMark;
+        lens=false;positionTools();return;
+    }
     current=-1;
     edges=edgeAt(e->position());
     lens=false;
@@ -357,42 +655,23 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
         selection=QRect(anchor,anchor);
         tool=Tool::Select;
         for(int i=0;i<tips.size();++i) buttons[i]->setChecked(i==0);
-    } else if (tool==Tool::Select) {
+    } else if(int index=markAt(e->position());index>=0) {
+        current=index;preview=marks.at(index);drag=Relocate;
+    } else if(tool==Tool::Select) {
         drag=Move;
-        for(int i=int(marks.size())-1;i>=0;--i) {
-            auto hit=viewRect(marks[i].bounds()).adjusted(-7,-7,7,7);
-            if (!hit.contains(e->position())) continue;
-            auto t=marks[i].tool;
-            if ((t==Tool::Box || t==Tool::Spotlight) && hit.adjusted(14,14,-14,-14).contains(e->position())) continue;
-            current=i;preview=marks[i];drag=Relocate;
-            weight=qRound(preview.weight);ink=preview.ink;
-            for(int j=0;j<colors.size();++j) colors[j]->setChecked(QColor(swatches[j])==ink);
-            for(int j=0;j<widths.size();++j) widths[j]->setChecked(steps[j]==weight);
-            break;
-        }
     } else {
-        preview={};
-        preview.tool=tool;
+        preview=presets.value(tool);
         preview.start=preview.end=point;
         preview.ink=ink;
-        preview.weight=weight;
-        const auto &profile=PixProfile::values();
-        preview.radius=profile.value("MarkBar.Geometry.RectRoundRadius").toDouble(-1);
-        preview.filled=profile.value("MarkBar.Geometry.Filling").toBool();
-        preview.textBackground=profile.value("MarkBar.Text.Background").toBool();
-        preview.textOutline=profile.value("MarkBar.Text.Outline").toBool();
-        if(!customizedText) preview.textSize=profile.value("MarkBar.Text.Size").toDouble();
-        if(!penWidths.contains(Tool::Mosaic) || penWidths.value(Tool::Mosaic)==profile.value("MarkBar.Mosaic.PenWidth").toInt())
-            preview.mosaicSize=profile.value("MarkBar.Mosaic.MosaicStrength").toDouble();
         if (tool==Tool::Index) {
             int count=1;
             for(const auto &m:std::as_const(marks)) if(m.tool==Tool::Index) ++count;
             preview.text=QString::number(count);
-            marks<<preview;
+            marks<<preview;current=int(marks.size())-1;
             commit();return;
         }
         if (tool==Tool::Text) return addText();
-        if (tool==Tool::Pen || tool==Tool::Highlight) preview.path<<preview.start;
+        if(freehand(tool)) preview.path<<preview.start;
         drag=Draw;
     }
     positionTools();
@@ -403,14 +682,26 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
     if(input) return;
     point=toPixel(e->position());
     auto delta=point-anchor;
+    const bool hadLens=lens;
     lens=(selection.isEmpty() || drag==Create || drag==Adjust || e->modifiers().testFlag(Qt::AltModifier))
          && lensEnabled;
     switch(drag) {
     case Idle: {
+        if(int id=handleAt(e->position());id>=0) {
+            if(id==TurnHandle) setCursor(Qt::OpenHandCursor);
+            else if(isAxis(marks.at(current).tool)) setCursor(Qt::CrossCursor);
+            else {
+                static constexpr Qt::CursorShape cursors[]={Qt::SizeFDiagCursor,Qt::SizeVerCursor,Qt::SizeBDiagCursor,Qt::SizeHorCursor};
+                int offset=qRound(marks.at(current).angle/45.);
+                setCursor(cursors[(id+offset+4)%4]);
+            }
+            break;
+        }
         int edge=tool==Tool::Select ? edgeAt(e->position()) : 0;
         if (edge==Left || edge==Right) setCursor(Qt::SizeHorCursor);
         else if(edge==Top || edge==Bottom) setCursor(Qt::SizeVerCursor);
         else if(edge) setCursor(edge==(Left|Top) || edge==(Right|Bottom)? Qt::SizeFDiagCursor:Qt::SizeBDiagCursor);
+        else if(markAt(e->position())>=0) setCursor(Qt::OpenHandCursor);
         else setCursor(tool==Tool::Select && viewRect(selection).contains(e->position()) ? Qt::SizeAllCursor : Qt::CrossCursor);
         break;
     }
@@ -432,10 +723,12 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
         if(edges&Top) selection.setTop(clamp(original.top()+delta.y(),0,original.bottom()));
         if(edges&Bottom) selection.setBottom(clamp(original.bottom()+delta.y(),original.top(),image.height()-1));
         break;
+    case ResizeMark:case TurnMark:
+        transformMark(e->position(),e->modifiers().testFlag(Qt::ShiftModifier));break;
     case Relocate:marks[current]=preview;marks[current].translate(delta);break;
     case Draw:
         if (e->modifiers().testFlag(Qt::ShiftModifier)) {
-            if (tool==Tool::Box || tool==Tool::Oval) {
+            if (tool==Tool::Box || tool==Tool::Oval || isEffect(tool)) {
                 int len=qMin(qAbs(delta.x()),qAbs(delta.y()));
                 point=anchor+QPoint(delta.x()<0?-len:len,delta.y()<0?-len:len);
             } else if (qAbs(delta.x())>qAbs(delta.y())) point.setY(anchor.y());
@@ -445,7 +738,7 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
         if(!preview.path.empty() && preview.path.last()!=point) preview.path<<QPointF(point);
         break;
     }
-    update();
+    if(drag!=Idle || lens || hadLens) update();
 }
 void Canvas::mouseReleaseEvent(QMouseEvent *e) {
     if (drag==Idle) return;
@@ -453,20 +746,31 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e) {
     auto old=drag;drag=Idle;lens=false;
     if(old==Create && copyOnSelect && selection.width()>1 && selection.height()>1)
         return emit requested(Output::Copy);
-    if(old==Draw && tool==Tool::Mosaic && point==anchor) {
-        auto delta=QPointF(weight/2.,weight/2.);
-        preview.start-=delta;
-        preview.end+=delta;
-        marks<<preview;commit();
+    if(old==Draw) {
+        if(isEffect(tool) && point==anchor) {
+            auto delta=QPointF(preview.weight/2.,preview.weight/2.);
+            preview.start-=delta;preview.end+=delta;
+        }
+        if(preview.start!=preview.end || !preview.path.isEmpty()) {
+            marks<<preview;
+            current=freehand(tool)?-1:int(marks.size())-1;commit();
+        }
     }
-    if(old==Draw && (point!=anchor || !preview.path.isEmpty())) { marks<<preview;commit(); }
     if(old==Relocate && point!=anchor) commit();
+    if(old==ResizeMark || old==TurnMark) {
+        if(e->position()==dragOrigin) marks[current]=preview;
+        else commit();
+    }
     positionTools();update();
 }
 void Canvas::mouseDoubleClickEvent(QMouseEvent *e) {
-    if(e->button()!=Qt::LeftButton || tool!=Tool::Select) return;
+    if(e->button()!=Qt::LeftButton) return;
+    const int index=markAt(e->position());
+    if(index>=0 && marks.at(index).tool==Tool::Text) {
+        drag=Idle;current=index;return addText(current);
+    }
+    if(tool!=Tool::Select) return;
     drag=Idle;
-    if(current>=0 && marks[current].tool==Tool::Text) return addText(current);
     if(selection.width()<=1 && selection.height()<=1) selection=image.rect();
     emit requested(Output::Copy);
 }
@@ -488,6 +792,9 @@ void Canvas::keyReleaseEvent(QKeyEvent *e) {
 void Canvas::keyPressEvent(QKeyEvent *e) {
     auto key=e->key();
     bool ctrl=e->modifiers()&Qt::ControlModifier,shift=e->modifiers()&Qt::ShiftModifier;
+    if(key==Qt::Key_Escape && (drag==TurnMark || drag==ResizeMark || drag==Relocate)) {
+        marks[current]=preview;drag=Idle;positionTools();update();return;
+    }
     if(key==Qt::Key_Escape || (ctrl && key==Qt::Key_W)) {close();return;}
     if (drag!=Idle) return;
     if (e->matches(QKeySequence::Undo)) return undo(false);
@@ -509,7 +816,14 @@ void Canvas::keyPressEvent(QKeyEvent *e) {
     if (key==Qt::Key_Return || key==Qt::Key_Enter || (ctrl && key==Qt::Key_C))
         return emit requested(Output::Copy);
     if (key==Qt::Key_Space) {showTools=!showTools;positionTools();return;}
-    if (key==Qt::Key_Delete && current>=0) {marks.removeAt(current);current=-1;commit();return;}
+    if(key==Qt::Key_Delete) return removeCurrent();
+    if(ctrl && key==Qt::Key_D) return duplicate();
+    if(!options->isHidden() && !sizeTools->isHidden()) {
+        if(key==Qt::Key_BracketLeft) return sizeEdit->stepDown();
+        if(key==Qt::Key_BracketRight) return sizeEdit->stepUp();
+    }
+    if(current>=0 && e->modifiers().testFlag(Qt::AltModifier) && (key==Qt::Key_Left || key==Qt::Key_Right))
+        return turn((key==Qt::Key_Left?-1:1)*(shift?15:1));
     if (key==Qt::Key_V) return setTool(Tool::Select);
     if (key==Qt::Key_O) return setTool(Tool::Oval);
     if (key==Qt::Key_G) return emit requested(Output::Record);
@@ -519,6 +833,7 @@ void Canvas::keyPressEvent(QKeyEvent *e) {
         QString symbols=")!@#$%^&*(";
         auto i=symbols.indexOf(QChar(ushort(key)));
         if(i>=0) key=int(Qt::Key_0)+int(i);
+        if(key==Qt::Key_9) return setTool(Tool::Blur);
         if(key>=Qt::Key_0 && key<=Qt::Key_8) {
             int n=key-Qt::Key_0;
             return setTool(n==0?Tool::Spotlight:n==1?(tool==Tool::Box?Tool::Oval:Tool::Box):Tool(n+1));

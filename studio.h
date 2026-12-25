@@ -27,6 +27,7 @@ private:
     QPointer<Canvas> active;
     QPointer<LongWindow> longWindow;
     QPointer<Recorder> recorder;
+    QPointer<QDialog> pasteWindow;
     void openRecorder(QRect region={},QSize original={},bool fromCanvas=false);
     QVBoxLayout *items;
     QWidget *list;
@@ -35,11 +36,18 @@ private:
     bool busy=false;
     void startCapture(int seconds=0,LongWindow *join=nullptr,bool copyOnSelect=false);
     QImage lastPin;
+    PinWords lastWords;
+    QString lastTitle;
+    QList<QPointer<PinWindow>> pins;
+    void restorePin();
+    void togglePins();
+    void closeUnlocked();
     void rebuildMenu();
     void refresh();
     void settings();
     void clipboardPin();
-    void pin(QImage image);
+    void readClipboard();
+    void pin(QImage image,PinWords words={},QString caption={});
     void showHome();
     bool output(QWidget *sender,Output action,QImage image);
     void trayMenu();

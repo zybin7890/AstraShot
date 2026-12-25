@@ -3,7 +3,7 @@
 #include <QPolygonF>
 #include <QPainter>
 
-enum class Tool { Select, Box, Oval, Line, Arrow, Index, Pen, Highlight, Mosaic, Text, Spotlight };
+enum class Tool { Select, Box, Oval, Line, Arrow, Index, Pen, Highlight, Mosaic, Text, Spotlight, Blur };
 struct Mark {
     Tool tool=Tool::Select;
     QPointF start,end;
@@ -13,7 +13,13 @@ struct Mark {
     QString text;
     qreal radius=-1,textSize=0,mosaicSize=0;
     bool textBackground=false,textOutline=false,filled=false;
+    qreal angle=0;
+    QString family;
+    bool bold=true,italic=false,underline=false;
+    QFont font() const;
     QRectF bounds() const;
+    QTransform rotation() const;
+    bool hit(QPointF point,qreal tolerance) const;
     void draw(QPainter &p, const QImage &source) const;
     void translate(QPointF d);
 };

@@ -3,6 +3,8 @@
 #include "ui.h"
 #include <QWidget>
 #include <QPlainTextEdit>
+class QSpinBox;
+class QComboBox;
 
 enum class Output { Copy, Save, QuickSave, Pin, OCR, Long, Record };
 class Canvas final : public QWidget {
@@ -30,11 +32,11 @@ protected:
     void keyReleaseEvent(QKeyEvent *) override;
     bool eventFilter(QObject *,QEvent *) override;
 private:
-    enum Drag { Idle, Draw, Create, Move, Adjust, Pan, Relocate };
+    enum Drag { Idle, Draw, Create, Move, Adjust, Pan, Relocate, ResizeMark, TurnMark };
     QImage image;
     QRect selection,original;
     qreal scale=1,zoom=1;
-    QPointF origin,pan,panStart;
+    QPointF origin,pan,panStart,dragOrigin;
     QPoint anchor,point;
     Drag drag=Idle;
     int edges=0,current=-1;
@@ -43,12 +45,18 @@ private:
     Mark preview;
     QList<QList<Mark>> undoList{{}},redoList;
     QWidget *bar,*options;
-    QList<QPushButton*> buttons,colors,widths;
+    QList<QPushButton*> buttons,colors;
+    QList<QWidget*> dividers;
+    QWidget *palette,*textTools,*shapeTools,*objectTools,*sizeTools;
+    QSpinBox *sizeEdit=nullptr,*radius=nullptr;
+    QComboBox *family;
+    QLabel *sizeTitle;
+    QPushButton *bold,*italic,*underline,*background,*outline,*fill,*rotate,*custom;
     QColor ink="#f24b4e";
-    int weight=3,borderWidth=2,magnification=10;
+    int borderWidth=2,magnification=10;
     QStringList swatches;
-    QMap<Tool,int> penWidths;
-    bool customizedText=false;
+    QMap<Tool,Mark> presets;
+    int handle=-1;
     bool lens=false,showTools=true,lensEnabled=true;
     QWidget *textPanel=nullptr;
     QPlainTextEdit *input=nullptr;
@@ -63,6 +71,17 @@ private:
     void undo(bool forward);
     void addText(int index=-1);
     void finishText(bool keep);
-    void applyStyle();
+    void syncStyle();
+    void changeStyle(const std::function<void(Mark &)> &change);
+    void changeColor(QColor color);
+    void changeSize(int value);
+    void duplicate();
+    void removeCurrent();
+    int markAt(QPointF pos) const;
+    int handleAt(QPointF pos) const;
+    QPointF handlePos(const Mark &mark,int id) const;
+    void drawHandles(QPainter &p,const Mark &mark) const;
+    void transformMark(QPointF pos,bool snap);
+    void turn(qreal degrees);
     void setZoom(qreal level,QPointF center);
 };

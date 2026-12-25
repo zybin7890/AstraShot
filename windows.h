@@ -1,22 +1,30 @@
 #pragma once
 #include "canvas.h"
+#include "pintext.h"
 #include <QDialog>
 #include <QSpinBox>
 #include <QScrollArea>
 #include <functional>
 class ScrollPage;
 class QStackedLayout;
+class QProcess;
 
 class PinWindow final : public QWidget {
     Q_OBJECT
 public:
-    explicit PinWindow(QImage frame);
+    explicit PinWindow(QImage frame,PinWords words={});
     qreal zoomLevel() const {return zoom;}
     bool isLocked() const {return locked;}
+    QString selectedText() const;
+    PinWords textPositions() const {return words;}
+    QString caption() const {return title;}
+    void setCaption(QString text);
 signals:
     void action(Output request,QImage image);
     void edit(QImage image);
     void closing(QImage image);
+    void cycle(int direction);
+    void isolate();
 protected:
     void paintEvent(QPaintEvent *) override;
     void closeEvent(QCloseEvent *) override;
@@ -29,13 +37,27 @@ protected:
     void enterEvent(QEnterEvent *) override;
     void leaveEvent(QEvent *) override;
     void contextMenuEvent(QContextMenuEvent *) override;
+    bool focusNextPrevChild(bool forward) override;
 private:
     QImage image;
     qreal zoom=1,alpha=1;
     bool locked=false,moving=false;
     QPoint offset;
     QWidget *tools;
-    QPushButton *lock;
+    QPushButton *lock,*identify;
+    PinWords words;
+    bool textMode=false,selecting=false;
+    int anchor=-1,extent=-1;
+    QProcess *recognizer=nullptr;
+    QString title;
+    QRectF imageRect() const;
+    int hitWord(QPointF pos,double tolerance=5) const;
+    void setTextMode(bool value);
+    void toggleText();
+    void cancelRecognition();
+    void pinTop();
+    void rename();
+    void hint(const QString &text);
     void setZoom(double v);
     void setAlpha(double v);
     void toggle();

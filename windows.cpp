@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
@@ -53,7 +54,7 @@ bool saveAs(QWidget *parent,const QImage &image,bool quick) {
     return false;
 }
 
-PinWindow::PinWindow(QImage frame):image(std::move(frame)) {
+PinWindow::PinWindow(QImage frame,PinWords mapped):image(std::move(frame)),words(std::move(mapped)) {
     setWindowTitle("AstraShot · 贴图");
     setWindowFlags(Qt::Window|Qt::FramelessWindowHint|Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
@@ -62,21 +63,29 @@ PinWindow::PinWindow(QImage frame):image(std::move(frame)) {
     tools=strip(this);
     auto row=new QHBoxLayout(tools);
     row->setContentsMargins(4,4,4,4);row->setSpacing(0);
+    identify=actionButton(Scan,"直接选字  I",[this]{toggleText();});
+    identify->setCheckable(true);
+    row->addWidget(identify);
+    row->addWidget(actionButton(Pen,"编辑标注  Space",[this]{emit edit(image);}));
     lock=actionButton(Lock,"锁定位置  L",[this]{toggle();});
     row->addWidget(lock);
     row->addWidget(actionButton(More,"更多操作",[this]{menu(tools->mapToGlobal(QPoint(0,tools->height())));}));
-    row->addWidget(actionButton(Close,"关闭贴图  Esc",[this]{close();}));
+    row->addWidget(actionButton(Close,"关闭贴图  Esc",[this]{if(!locked)close();else hint("按 L 解锁后关闭");}));
     tools->adjustSize();tools->hide();
     auto fit=screen()->availableGeometry().size()*0.8;
     setZoom(qMin(1.,qMin(double(fit.width())/image.width(),double(fit.height())/image.height())));
     setAlpha(QSettings().value("opacity",100).toInt()/100.);
+    if(!words.isEmpty())setTextMode(true);
 }
 void PinWindow::setZoom(double v) {
     zoom=qBound(0.02,v,qMin(8.,16000./qMax(image.width(),image.height())));
     auto center=geometry().center();
-    resize((image.size()*zoom+QSize(6,6)).expandedTo(QSize(44,36)));
+    auto sz=(image.size()*zoom+QSize(6,6)).expandedTo(QSize(44,36));
+    if(!title.isEmpty()) { sz.rheight()+=32;sz.setWidth(qMax(sz.width(),128)); }
+    resize(sz);
     if(isVisible()) move(center-rect().center());
     tools->move(width()-tools->width()-7,7);
+    if(isVisible() && (width()<=tools->width()+12 || height()<=tools->height()+15))tools->hide();
     update();
 }
 void PinWindow::setAlpha(double v) {
@@ -88,14 +97,18 @@ void PinWindow::toggle() {
     locked=!locked;
     lock->setIcon(glyph(locked?Unlock:Lock));
     lock->setToolTip(locked?"解锁位置  L":"锁定位置  L");
-    setCursor(locked?Qt::ArrowCursor:Qt::OpenHandCursor);
+    setCursor(textMode?Qt::IBeamCursor:locked?Qt::ArrowCursor:Qt::OpenHandCursor);
     update();
 }
 void PinWindow::rotate() {
+    cancelRecognition();
+    const auto map=QImage::trueMatrix(QTransform().rotate(90),image.width(),image.height());
+    for(auto &word:words)word.bounds=map.mapRect(word.bounds);
     image=image.transformed(QTransform().rotate(90));
     setZoom(zoom);
 }
 void PinWindow::closeEvent(QCloseEvent *event) {
+    cancelRecognition();
     emit closing(image);
     QWidget::closeEvent(event);
 }
@@ -108,8 +121,30 @@ void PinWindow::paintEvent(QPaintEvent *) {
     mask.addRoundedRect(r,9,9);
     p.setClipPath(mask);
     p.fillPath(mask,QColor(255,255,255,35));
-    QSizeF target=QSizeF(image.size())*zoom;
-    p.drawImage(QRectF(r.center()-QPointF(target.width()/2,target.height()/2),target),image);
+    const auto target=imageRect();
+    p.drawImage(target,image);
+    if(textMode) {
+        p.save();
+        p.translate(target.topLeft());
+        p.scale(zoom,zoom);
+        p.setPen(Qt::NoPen);
+        for(int i=0;i<words.size();++i) {
+            auto b=words[i].bounds;
+            if(anchor>=0 && i>=qMin(anchor,extent) && i<=qMax(anchor,extent)) {
+                p.setBrush(QColor(56,154,255,106));
+                p.drawRoundedRect(b.adjusted(-1,-1,1,1),2,2);
+            } else {
+                p.fillRect(QRectF(b.left(),b.bottom(),b.width(),1.5/zoom),QColor(0,164,146,174));
+            }
+        }
+        p.restore();
+    }
+    if(!title.isEmpty()) {
+        QRectF band(r.left(),r.bottom()-32,r.width(),32);
+        p.fillRect(band,QColor("#f0f7f7"));
+        p.setPen(QColor("#174549"));
+        p.drawText(band,Qt::AlignCenter,fontMetrics().elidedText(title,Qt::ElideRight,width()-20));
+    }
     p.setClipping(false);
     p.setPen(QPen(locked ? QColor("#00bd9f"):QColor(205,226,231,223),2));
     p.drawPath(mask);
@@ -119,21 +154,44 @@ void PinWindow::enterEvent(QEnterEvent *) {
 }
 void PinWindow::leaveEvent(QEvent *) {tools->hide();}
 void PinWindow::mousePressEvent(QMouseEvent *e) {
-    if (locked || e->button()!=Qt::LeftButton) return;
+    if(e->button()!=Qt::LeftButton) return;
+    if(textMode && !e->modifiers().testFlag(Qt::AltModifier)) {
+        anchor=extent=hitWord(e->position());
+        selecting=anchor>=0;
+        update();
+        if(selecting){tools->hide();return;}
+    }
+    if (locked) return;
     offset=e->position().toPoint();
     moving=true;
     setCursor(Qt::ClosedHandCursor);
 }
 void PinWindow::mouseMoveEvent(QMouseEvent *e) {
+    if(selecting) {
+        int i=hitWord(e->position(),26);
+        if(i>=0 && i!=extent){extent=i;update();}
+        return;
+    }
     if (!moving || locked || !(e->buttons()&Qt::LeftButton)) return;
-    if(windowHandle() && windowHandle()->startSystemMove()) {moving=false;setCursor(Qt::OpenHandCursor);}
+    if(windowHandle() && windowHandle()->startSystemMove()) {moving=false;setCursor(textMode?Qt::IBeamCursor:Qt::OpenHandCursor);}
     else move(e->globalPosition().toPoint()-offset);
 }
 void PinWindow::mouseReleaseEvent(QMouseEvent *) {
-    moving=false;
-    if(!locked) setCursor(Qt::OpenHandCursor);
+    moving=selecting=false;
+    setCursor(textMode?Qt::IBeamCursor:locked?Qt::ArrowCursor:Qt::OpenHandCursor);
 }
-void PinWindow::mouseDoubleClickEvent(QMouseEvent *e) {if(e->button()==Qt::LeftButton && !locked) close();}
+void PinWindow::mouseDoubleClickEvent(QMouseEvent *e) {
+    if(e->button()!=Qt::LeftButton)return;
+    if(textMode) {
+        int i=hitWord(e->position());
+        if(i<0)return;
+        anchor=extent=i;
+        while(anchor>0 && words[anchor-1].line==words[i].line)--anchor;
+        while(extent+1<words.size() && words[extent+1].line==words[i].line)++extent;
+        update();return;
+    }
+    if(!locked)close();
+}
 void PinWindow::wheelEvent(QWheelEvent *e) {
     if(locked) return;
     auto ticks=e->angleDelta().y()/120.;
@@ -141,29 +199,143 @@ void PinWindow::wheelEvent(QWheelEvent *e) {
     else setZoom(zoom*std::pow(1.10,ticks));
     QToolTip::showText(e->globalPosition().toPoint(),QString("缩放 %1%    不透明度 %2%").arg(qRound(zoom*100)).arg(qRound(alpha*100)),this,{},850);
 }
+QRectF PinWindow::imageRect() const {
+    const auto content=QRectF(rect()).adjusted(2,2,-2,title.isEmpty()?-2:-34);
+    const auto sz=QSizeF(image.size())*zoom;
+    return QRectF(content.center()-QPointF(sz.width()/2,sz.height()/2),sz);
+}
+int PinWindow::hitWord(QPointF point,double tolerance) const {
+    return wordAt(words,(point-imageRect().topLeft())/zoom,tolerance/zoom);
+}
+QString PinWindow::selectedText() const {
+    return textMode?textRange(words,anchor,extent):QString();
+}
+void PinWindow::setTextMode(bool enabled) {
+    textMode=enabled && !words.isEmpty();
+    anchor=extent=-1;
+    selecting=false;
+    identify->setChecked(textMode);
+    identify->setToolTip(textMode?"退出选字  I":"直接选字  I");
+    identify->setIcon(glyph(Scan,textMode?QColor("#00836c"):QColor("#263d4a")));
+    setCursor(textMode?Qt::IBeamCursor:locked?Qt::ArrowCursor:Qt::OpenHandCursor);
+    update();
+}
+void PinWindow::hint(const QString &text) {
+    QToolTip::showText(mapToGlobal(QPoint(8,height()-12)),text,this,{},2300);
+}
+void PinWindow::cancelRecognition() {
+    if(!recognizer)return;
+    auto process=recognizer;
+    recognizer=nullptr;
+    process->disconnect(this);
+    if(process->state()!=QProcess::NotRunning)process->kill();
+    process->deleteLater();
+    identify->setChecked(false);
+    identify->setToolTip("直接选字  I");
+}
+void PinWindow::toggleText() {
+    if(recognizer){cancelRecognition();return;}
+    if(!words.isEmpty()) {setTextMode(!textMode);return;}
+    identify->setChecked(false);
+    const auto exe=QStandardPaths::findExecutable("tesseract");
+    if(exe.isEmpty()){hint("请先安装 tesseract-ocr 和语言包");return;}
+    QBuffer input;
+    input.open(QIODevice::WriteOnly);
+    if(!image.save(&input,"PNG")){hint("无法读取贴图");return;}
+    auto process=new QProcess(this);
+    recognizer=process;
+    identify->setToolTip("正在本机识别，点击取消");
+    identify->setChecked(true);
+    hint("正在本机识别文字…");
+    connect(process,&QProcess::errorOccurred,this,[this,process]{
+        if(process!=recognizer)return;
+        cancelRecognition();
+        hint("无法运行 Tesseract，请检查语言包");
+    });
+    connect(process,&QProcess::finished,this,[this,process](int code,QProcess::ExitStatus status){
+        if(process!=recognizer)return;
+        if(!code && status==QProcess::NormalExit)
+            words=readPinWords(process->readAllStandardOutput(),image.size());
+        cancelRecognition();
+        setTextMode(!words.isEmpty());
+        if(code || status!=QProcess::NormalExit)hint("识别失败，请检查所选语言包");
+        else hint(textMode?"拖选文字后按 Ctrl+C 复制，按住 Alt 拖动贴图":"没有识别到可选文字");
+    });
+    const auto language=QSettings().value("language","chi_sim+eng").toString();
+    process->start(exe,{"stdin","stdout","-l",language,"--psm","6","tsv"});
+    process->write(input.data());
+    process->closeWriteChannel();
+}
+void PinWindow::setCaption(QString text) {
+    title=text.simplified().left(120);
+    setWindowTitle(title.isEmpty()?"AstraShot · 贴图":title+" · AstraShot");
+    setZoom(zoom);
+}
+void PinWindow::rename() {
+    bool ok=false;
+    const auto name=QInputDialog::getText(this,"贴图名称","名称留空时隐藏标题",QLineEdit::Normal,title,&ok);
+    if(ok)setCaption(name);
+}
+void PinWindow::pinTop() {
+    const auto posNow=pos();
+    setWindowFlag(Qt::WindowStaysOnTopHint,!windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+    move(posNow);show();raise();
+}
+bool PinWindow::focusNextPrevChild(bool forward) {emit cycle(forward?1:-1);return true;}
 void PinWindow::keyPressEvent(QKeyEvent *e) {
-    if(e->matches(QKeySequence::Copy)) emit action(Output::Copy,image);
+    if(e->matches(QKeySequence::Copy)) {
+        const auto value=selectedText();
+        if(value.isEmpty())emit action(Output::Copy,image);
+        else {qApp->clipboard()->setText(value);hint("文字已复制");}
+    }
+    else if(e->matches(QKeySequence::SelectAll) && textMode) {
+        anchor=0;extent=int(words.size())-1;update();
+    }
     else if(e->matches(QKeySequence::Save)) emit action(Output::Save,image);
-    else if(e->key()==Qt::Key_Escape) close();
+    else if(e->key()==Qt::Key_Escape) {
+        if(recognizer)cancelRecognition();
+        else if(textMode)setTextMode(false);
+        else if(!locked)close();
+        else hint("按 L 解锁后关闭");
+    }
     else if(e->key()==Qt::Key_L) toggle();
     else if(e->key()==Qt::Key_E) emit action(Output::OCR,image);
+    else if(e->key()==Qt::Key_I) toggleText();
+    else if(e->key()==Qt::Key_Space) emit edit(image);
+    else if(e->key()==Qt::Key_F2) rename();
+    else if(e->key()==Qt::Key_T) pinTop();
+    else if(e->key()==Qt::Key_V && !e->modifiers()) emit isolate();
     else if(!locked && e->key()==Qt::Key_0) setZoom(1);
     else if(!locked && e->key()==Qt::Key_R) rotate();
+    else if(!locked && e->key()>=Qt::Key_Left && e->key()<=Qt::Key_Down) {
+        if(QGuiApplication::platformName().startsWith("wayland")){
+            hint("Wayland 下请按住 Alt 拖动贴图");return;
+        }
+        const int step=e->modifiers().testFlag(Qt::ShiftModifier)?10:1;
+        move(pos()+QPoint((e->key()==Qt::Key_Right)-(e->key()==Qt::Key_Left),
+                          (e->key()==Qt::Key_Down)-(e->key()==Qt::Key_Up))*step);
+    } else QWidget::keyPressEvent(e);
 }
 void PinWindow::menu(QPoint pos) {
     QMenu popup(this);
-    popup.addAction("复制图片    Ctrl+C",[this]{emit action(Output::Copy,image);});
+    auto selected=selectedText();
+    if(!selected.isEmpty())popup.addAction("复制所选文字\tCtrl+C",[selected]{qApp->clipboard()->setText(selected);});
+    popup.addAction(selected.isEmpty()?"复制图片\tCtrl+C":"复制图片",[this]{emit action(Output::Copy,image);});
+    popup.addAction(recognizer?"取消识别\tI":textMode?"退出选字\tI":"直接选字\tI",[this]{toggleText();});
     popup.addAction("另存为        Ctrl+S",[this]{emit action(Output::Save,image);});
-    popup.addAction("编辑标注",[this]{emit edit(image);});
+    popup.addAction("编辑标注\tSpace",[this]{emit edit(image);});
     popup.addAction("文字识别    E",[this]{emit action(Output::OCR,image);});
     popup.addSeparator();
     popup.addAction(locked?"解锁位置    L":"锁定位置    L",[this]{toggle();});
+    popup.addAction("贴图名称\tF2",[this]{rename();});
+    popup.addAction(windowFlags().testFlag(Qt::WindowStaysOnTopHint)?"取消置顶\tT":"贴图置顶\tT",[this]{pinTop();});
+    popup.addAction("仅显示此贴图\tV",[this]{emit isolate();});
     popup.addAction("实际大小    0",[this]{setZoom(1);})->setEnabled(!locked);
     popup.addAction("顺时针旋转    R",[this]{rotate();})->setEnabled(!locked);
     auto opacity=popup.addMenu("不透明度    Ctrl+滚轮");
     for(int n:{100,90,75,50,25}) opacity->addAction(QString::number(n)+"%",[this,n]{setAlpha(n/100.);});
     popup.addSeparator();
-    popup.addAction("关闭贴图    Esc",[this]{close();});
+    popup.addAction("关闭贴图\tEsc",[this]{close();})->setEnabled(!locked);
     popup.exec(pos);
 }
 void PinWindow::contextMenuEvent(QContextMenuEvent *e) {menu(e->globalPos());}

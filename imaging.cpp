@@ -14,13 +14,92 @@
 #include <algorithm>
 
 namespace {
-QFont typeface(qreal weight,qreal size=0) {
+QPolygonF arrowShape(const Mark &m) {
+    QLineF axis(m.start,m.end);
+    if(axis.length()<1) return {};
+    QPointF n=(m.end-m.start)/axis.length(),normal(-n.y(),n.x());
+    qreal h=qMin(axis.length()*0.65,m.weight*4+7);
+    QPointF neck=m.end-n*h;
+    return {m.start-normal*0.6,neck-normal*m.weight,neck-normal*h*0.48,
+            m.end,neck+normal*h*0.48,neck+normal*m.weight,m.start+normal*0.6};
+}
+
+// Sliding sums give a separable soft blur independent of the radius. The
+// transposed result lets the same row pass process the other axis.
+QImage blurPass(const QImage &src,int radius) {
+    QImage out(src.height(),src.width(),QImage::Format_ARGB32_Premultiplied);
+    if(out.isNull()) return {};
+    const int w=src.width(),n=radius*2+1;
+    auto pixels=reinterpret_cast<QRgb*>(out.bits());
+    const auto stride=out.bytesPerLine()/sizeof(QRgb);
+    for(int y=0;y<src.height();++y) {
+        auto line=reinterpret_cast<const QRgb*>(src.constScanLine(y));
+        int r=0,g=0,b=0,a=0;
+        auto add=[&](QRgb v,int sign) {
+            r+=sign*qRed(v);g+=sign*qGreen(v);b+=sign*qBlue(v);a+=sign*qAlpha(v);
+        };
+        for(int x=-radius;x<=radius;++x) add(line[qBound(0,x,w-1)],1);
+        for(int x=0;x<w;++x) {
+            pixels[x*stride+y]=qRgba((r+radius)/n,(g+radius)/n,(b+radius)/n,(a+radius)/n);
+            add(line[qMax(0,x-radius)],-1);
+            add(line[qMin(w-1,x+radius+1)],1);
+        }
+    }
+    return out;
+}
+QImage softened(QImage pixels,int radius) {
+    int factor=qMax(1,radius/6);
+    if(factor>1) pixels=pixels.scaled(qMax(1,pixels.width()/factor),qMax(1,pixels.height()/factor),
+                                       Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+    pixels=pixels.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    for(int pass=0;pass<4 && !pixels.isNull();++pass) pixels=blurPass(pixels,qMax(1,radius/(2*factor)));
+    return pixels;
+}
+}
+
+QFont Mark::font() const {
     QFont f=qApp->font();
-    if(size>0) f.setPointSizeF(size);
-    else f.setPixelSize(qRound(10+weight*4));
-    f.setWeight(QFont::DemiBold);
+    if(!family.isEmpty()) f.setFamily(family);
+    // Use the same pixel metrics for the widget, text frame and exported PNG.
+    f.setPixelSize(qRound(textSize>0?textSize*96./72.:10+weight*4));
+    f.setWeight(bold?QFont::DemiBold:QFont::Normal);
+    f.setItalic(italic);f.setUnderline(underline);
     return f;
 }
+QTransform Mark::rotation() const {
+    QTransform turn;
+    if(!qFuzzyIsNull(angle)) {
+        const auto c=bounds().center();
+        turn.translate(c.x(),c.y()).rotate(angle).translate(-c.x(),-c.y());
+    }
+    return turn;
+}
+bool Mark::hit(QPointF point,qreal tolerance) const {
+    point=rotation().inverted().map(point);
+    const auto box=bounds();
+    qreal stroke=tool==Tool::Highlight?weight*5+5:weight;
+    qreal margin=tolerance+stroke/2;
+    if(tool==Tool::Arrow) margin+=weight*2+4;
+    if(!box.adjusted(-margin,-margin,margin,margin).contains(point)) return false;
+    QPainterPath shape;
+    switch(tool) {
+    case Tool::Spotlight:case Tool::Box: {
+        const qreal r=tool==Tool::Spotlight?6:radius<0?weight:radius;
+        shape.addRoundedRect(box,r,r);break;
+    }
+    case Tool::Oval:case Tool::Index:shape.addEllipse(box);break;
+    case Tool::Line:case Tool::Arrow:
+        if(tool==Tool::Arrow && arrowShape(*this).containsPoint(point,Qt::OddEvenFill)) return true;
+        shape.moveTo(start);shape.lineTo(end);break;
+    case Tool::Pen:case Tool::Highlight:
+        if(path.size()<2) return QLineF(start,point).length()<=margin;
+        shape.addPolygon(path);break;
+    default:return box.adjusted(-tolerance,-tolerance,tolerance,tolerance).contains(point);
+    }
+    if((tool==Tool::Index || ((tool==Tool::Oval || tool==Tool::Box) && filled)) && shape.contains(point)) return true;
+    QPainterPathStroker outline;
+    outline.setWidth(stroke+2*tolerance);outline.setCapStyle(Qt::RoundCap);outline.setJoinStyle(Qt::RoundJoin);
+    return outline.createStroke(shape).contains(point);
 }
 void Mark::translate(QPointF delta) {
     start+=delta;
@@ -34,9 +113,14 @@ QRectF Mark::bounds() const {
         return QRectF(start-QPointF(radius,radius),QSizeF(radius*2,radius*2));
     }
     if (tool==Tool::Text)
-        return QFontMetricsF(typeface(weight,textSize)).boundingRect(QRectF(0,0,65536,65536),
+        return QFontMetricsF(font()).boundingRect(QRectF(0,0,65536,65536),
                                                         Qt::AlignLeft|Qt::AlignTop,text).translated(start);
-    if (!path.empty()) return path.boundingRect();
+    if(!path.empty()) {
+        auto box=path.boundingRect();
+        if(box.width()==0) box.adjust(-1,0,1,0);
+        if(box.height()==0) box.adjust(0,-1,0,1);
+        return box;
+    }
     return QRectF(start,end).normalized();
 }
 
@@ -46,6 +130,8 @@ void Mark::draw(QPainter &p,const QImage &source) const {
     p.setBrush(Qt::NoBrush);
     p.setPen(QPen(ink,weight,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
     auto box=bounds();
+    const auto turn=rotation();
+    if(tool!=Tool::Spotlight && tool!=Tool::Mosaic && tool!=Tool::Blur) p.setTransform(turn,true);
     switch (tool) {
     case Tool::Box:case Tool::Oval: {
         if(filled) p.setBrush(ink);
@@ -56,15 +142,9 @@ void Mark::draw(QPainter &p,const QImage &source) const {
     }
     case Tool::Line: p.drawLine(start,end); break;
     case Tool::Arrow: {
-        QLineF axis(start,end);
-        if (axis.length()<1) break;
-        QPointF n=(end-start)/axis.length(),normal(-n.y(),n.x());
-        qreal h=qMin(axis.length()*0.65,weight*4+7);
-        QPointF neck=end-n*h;
         p.setPen(Qt::NoPen);
         p.setBrush(ink);
-        p.drawPolygon(QPolygonF{start-normal*0.6,neck-normal*weight,neck-normal*h*0.48,
-                               end,neck+normal*h*0.48,neck+normal*weight,start+normal*0.6});
+        p.drawPolygon(arrowShape(*this));
         break;
     }
     case Tool::Pen: case Tool::Highlight: {
@@ -78,7 +158,7 @@ void Mark::draw(QPainter &p,const QImage &source) const {
         break;
     }
     case Tool::Text:
-        p.setFont(typeface(weight,textSize));
+        p.setFont(font());
         if(textBackground) {
             auto bg=ink.lightness()>165?QColor(16,35,44,240):QColor(255,255,255,241);
             p.setPen(Qt::NoPen);p.setBrush(bg);p.drawRoundedRect(box.adjusted(-5,-3,5,3),4,4);
@@ -95,25 +175,34 @@ void Mark::draw(QPainter &p,const QImage &source) const {
         p.setBrush(ink);
         p.setPen(QPen(Qt::white,qMax(1.,weight/2)));
         p.drawEllipse(box);
-        p.setFont(typeface(weight*0.65));
+        QFont number=font();
+        number.setPixelSize(qRound(10+weight*2.6));
+        p.setFont(number);
         p.setPen(ink.lightness()>165 ? QColor("#1b3741") : QColor(Qt::white));
         p.drawText(box,Qt::AlignCenter,text);
         break;
     }
-    case Tool::Mosaic: {
-        const auto area=box.toAlignedRect().intersected(source.rect());
-        if (area.isEmpty()) break;
-        const int tile=qRound(mosaicSize>0?mosaicSize:6+weight*3);
-        const auto blocks=source.copy(area).scaled(qMax(1,area.width()/tile),qMax(1,area.height()/tile),
-                                                  Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
-        p.setRenderHint(QPainter::SmoothPixmapTransform,false);
-        p.drawImage(area,blocks);
+    case Tool::Mosaic:case Tool::Blur: {
+        // Only rotate the coverage mask. The pixels beneath it stay registered
+        // to the original image, including when exporting a cropped selection.
+        QPainterPath mask;mask.addRect(box);mask=turn.map(mask);
+        const auto area=mask.boundingRect().toAlignedRect().intersected(source.rect());
+        if(area.isEmpty()) break;
+        const int strength=qBound(1,qRound(mosaicSize>0?mosaicSize:6+weight*3),160);
+        p.setClipPath(mask,Qt::IntersectClip);
+        auto pixels=source.copy(area);
+        if(tool==Tool::Blur) pixels=softened(pixels,strength);
+        else pixels=pixels.scaled(qMax(1,area.width()/strength),qMax(1,area.height()/strength),
+                                  Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        p.setRenderHint(QPainter::SmoothPixmapTransform,tool==Tool::Blur);
+        p.drawImage(area,pixels);
         break;
     }
     case Tool::Spotlight: {
         QPainterPath dim;
         dim.addRect(QRectF(source.rect()));
-        dim.addRoundedRect(box,6,6);
+        QPainterPath opening;opening.addRoundedRect(box,6,6);
+        dim.addPath(turn.map(opening));
         p.fillPath(dim,QColor(10,19,35,140));
         break;
     }

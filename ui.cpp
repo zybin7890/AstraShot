@@ -47,6 +47,13 @@ QIcon glyph(Icon icon,QColor c) {
         p.drawLine(3,21,20,21);break;
     case Mosaic:p.setPen(Qt::NoPen);p.setBrush(c);
         for(int i=0;i<9;++i) {p.setOpacity(i%2?.4:1.);p.drawRoundedRect(QRectF(3+i%3*6.2,3+i/3*6.2,5.5,5.5),1,1);}break;
+    case Blur: {
+        QRadialGradient mist(12,12,11);
+        mist.setColorAt(0,c);
+        c.setAlpha(0);mist.setColorAt(1,c);
+        p.setPen(Qt::NoPen);p.setBrush(mist);circle(12,12,11);
+        break;
+    }
     case Text:stroke({{5,8},{5,5},{19,5},{19,8}});p.drawLine(12,5,12,19);p.drawLine(9,19,15,19);break;
     case Spotlight:circle(12,12,5);circle(12,12,9);break;
     case Redo:p.translate(24,0);p.scale(-1,1);[[fallthrough]];
