@@ -4,7 +4,7 @@
 
 ## 在 KDE Plasma 安装
 
-Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.3.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.4.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
 
 ## 从源码构建
 

@@ -13,7 +13,7 @@ int main(int argc,char **argv) {
     app.setApplicationName("AstraShot");
     app.setOrganizationName("Astra");
     app.setDesktopFileName("astrashot");
-    app.setApplicationVersion("1.3.0");
+    app.setApplicationVersion("1.4.0");
     QCommandLineParser parser;
     parser.setApplicationDescription("AstraShot  截图、标注与贴图");
     parser.addHelpOption();
