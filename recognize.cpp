@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "windows.h"
 #include "recognition.h"
+#include "toolprocess.h"
 #include "translate.h"
 #include "ui.h"
 #include <QApplication>
+#include <QBuffer>
 #include <QButtonGroup>
 #include <QClipboard>
 #include <QDateTime>
@@ -15,6 +17,7 @@
 #include <QPainter>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QScrollBar>
 #include <QSettings>
@@ -55,6 +58,7 @@ public:
         setToolTip("滚轮缩放，拖动查看细节，双击放大或还原");
     }
     void setImage(const QImage &source) {image=source;offset={};zoom=1;update();}
+    const QImage &picture() const {return image;}
     void wheelEvent(QWheelEvent *e) override {
         auto delta=e->angleDelta().y();
         if(!delta)delta=e->pixelDelta().y()*2;
@@ -95,7 +99,161 @@ public:
     }
 };
 
-class Review final : public QDialog {
+class RecognitionDialog : public QDialog {
+    QPointer<QProcess> active;
+    void cancel() {
+        cancelToolProcess(active.data(),this);
+        active.clear();
+    }
+protected:
+    explicit RecognitionDialog(QWidget *parent):QDialog(parent) {
+        connect(this,&QDialog::finished,this,[this]{cancel();});
+    }
+    ~RecognitionDialog() override {cancel();}
+    QProcess *newWorker() {
+        active=new QProcess(this);
+        return active.data();
+    }
+};
+
+class FormulaReview final : public RecognitionDialog {
+    Original *original=new Original;
+    QPlainTextEdit *source=new QPlainTextEdit;
+    QLabel *status=label("准备识别…","muted");
+    QButtonGroup *modes=new QButtonGroup(this);
+    QPushButton *copy;
+    void finish(QString message,QString tex={}) {
+        source->setReadOnly(false);
+        source->setPlainText(tex);
+        source->setPlaceholderText("输入或粘贴 LaTeX");
+        source->setFocus();
+        status->setText(message);
+    }
+    void run(const QString &exe,const QByteArray &png) {
+        if(!isVisible())return;
+        if(png.isEmpty())return finish("无法读取原图，请重新框选公式。");
+        auto *worker=newWorker();
+        worker->setStandardErrorFile(QProcess::nullDevice());
+        connect(worker,&QProcess::errorOccurred,this,[this](auto err){
+            if(err==QProcess::FailedToStart)finish("无法启动识别器，请检查 astrashot-formula。");
+        });
+        connect(worker,&QProcess::finished,this,[this,worker](int code,QProcess::ExitStatus state){
+            const auto text=QString::fromUtf8(worker->readAllStandardOutput()).trimmed();
+            worker->deleteLater();
+            if(state!=QProcess::NormalExit || code==4)
+                return finish("模型加载失败，请检查公式组件。");
+            if(code||text.isEmpty())return finish("未识别出公式，请只框选单行公式重试。");
+            finish("已识别，请对照原图校对。",text);
+        });
+        status->setText("正在本机识别…");
+        worker->start(exe,QStringList{});
+        worker->write(png);
+        worker->closeWriteChannel();
+    }
+    void copyResult() {
+        auto text=source->toPlainText().trimmed();
+        if(text.isEmpty())return;
+        if(modes->checkedId()==1)text="$"+text+"$";
+        else if(modes->checkedId()==2)text="\\[\n"+text+"\n\\]";
+        QApplication::clipboard()->setText(text);
+        status->setText("已复制到剪贴板。");
+    }
+public:
+    explicit FormulaReview(QWidget *parent):RecognitionDialog(parent) {
+        setWindowTitle("AstraShot · 公式识别");
+        setObjectName("formulaRecognition");
+        setAttribute(Qt::WA_DeleteOnClose);
+        resize(686,460);
+        auto *box=new QVBoxLayout(this);
+        box->setContentsMargins(22,20,22,20);
+        box->setSpacing(13);
+        auto *top=new QHBoxLayout;
+        top->addWidget(label("公式识别","title"));
+        top->addSpacing(5);
+        top->addWidget(label("本机处理","badge"));
+        top->addStretch();
+        top->addWidget(label("滚轮缩放原图","hint"));
+        box->addLayout(top);
+        box->addWidget(original,5);
+        auto *row=new QHBoxLayout;
+        row->addWidget(label("LaTeX","section"));
+        row->addStretch();
+        auto *picker=new QWidget;
+        picker->setObjectName("formulaPicker");
+        picker->setStyleSheet(R"(
+            QWidget#formulaPicker{background:#e4ecef;border-radius:10px;}
+            QPushButton{background:transparent;color:#435f70;padding:4px 12px;border:none;border-radius:7px;}
+            QPushButton:hover{color:#00766f;}
+            QPushButton:checked{background:white;color:#006e67;font-weight:600;}
+        )");
+        auto *bar=new QHBoxLayout(picker);
+        bar->setContentsMargins(3,3,3,3);bar->setSpacing(1);
+        for(auto mode:QStringList{"源码","行内","独立行"}) {
+            const int i=modes->buttons().size();
+            auto *b=new QPushButton(mode);
+            b->setCheckable(true);b->setAutoDefault(false);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setToolTip(QStringList{"仅复制公式内容","复制为 $…$","复制为 \\[…\\]"}[i]);
+            modes->addButton(b,i);bar->addWidget(b);
+            b->setChecked(!i);
+        }
+        connect(modes,&QButtonGroup::idClicked,this,[this](int id){
+            if(copy->isEnabled())status->setText(modes->button(id)->toolTip());
+        });
+        row->addWidget(picker);
+        box->addLayout(row);
+        source->setObjectName("formulaSource");
+        source->setAccessibleName("LaTeX 源码");
+        source->setStyleSheet("QPlainTextEdit {padding:12px;font-family:'DejaVu Sans Mono',Consolas,monospace;font-size:16px;}"
+                              "QPlainTextEdit:focus {border-color:#6ebab0;}");
+        source->setReadOnly(true);
+        source->setTabChangesFocus(true);
+        source->setPlaceholderText("识别完成后，可在这里修改公式");
+        source->setMinimumHeight(68);
+        box->addWidget(source,3);
+        auto *bottom=new QHBoxLayout;
+        status->setObjectName("formulaStatus");
+        status->setStyleSheet("font-size:13px;color:#526b79;");
+        status->setWordWrap(true);
+        bottom->addWidget(status,1);
+        bottom->addWidget(button("关闭",Close,"",[this]{close();}));
+        copy=button("复制公式",Copy,"primary",[this]{copyResult();});
+        copy->setEnabled(false);copy->setMinimumWidth(112);
+        copy->setToolTip("复制公式   Ctrl+Enter");
+        bottom->addWidget(copy);
+        box->addLayout(bottom);
+        connect(source,&QPlainTextEdit::textChanged,this,[this]{
+            copy->setEnabled(!source->toPlainText().trimmed().isEmpty());
+            if(source->document()->isModified())status->setText("校对后按 Ctrl+Enter 复制。");
+        });
+        for(auto key:{Qt::Key_Enter,Qt::Key_Return})
+            connect(new QShortcut(QKeySequence(Qt::CTRL|key),this),&QShortcut::activated,copy,&QPushButton::click);
+    }
+    void start(QImage image) {
+        original->setImage(image);
+        if(image.isNull() || qint64(image.width())*image.height()>16000000)
+            return finish("请把选区缩小到一行公式后重试。");
+#ifdef Q_OS_WIN
+        const auto exe=QCoreApplication::applicationDirPath()+"/astrashot-formula.exe";
+#else
+        const QString exe="/usr/lib/astrashot/astrashot-formula";
+#endif
+        if(!QFileInfo(exe).isExecutable())return finish("自动识别需安装 astrashot-formula 组件。");
+        auto *work=new QFutureWatcher<QByteArray>(this);
+        connect(work,&QFutureWatcherBase::finished,this,[this,work,exe]{
+            work->deleteLater();
+            run(exe,work->result());
+        });
+        work->setFuture(QtConcurrent::run([image=std::move(image)]{
+            QByteArray result;
+            QBuffer buffer(&result);
+            if(!buffer.open(QIODevice::WriteOnly)||!image.save(&buffer,"PNG"))return QByteArray{};
+            return result;
+        }));
+    }
+};
+
+class Review final : public RecognitionDialog {
     Original *original = new Original;
     QSplitter *splitter = new QSplitter(Qt::Vertical);
     QStackedWidget *pages = new QStackedWidget;
@@ -240,11 +398,9 @@ class Review final : public QDialog {
         else if (data.isEmpty()) notice->setText("已保留文字。表格较大，可分区识别。");
     }
     void launch(const QString &engine, recognition::Input input, QSize size) {
+        if(!isVisible())return;
         if (input.png.isEmpty()) {notice->setText("无法读取这张图片。");return;}
-        auto process=new QProcess(this);
-        connect(this,&QDialog::finished,process,[process] {
-            if (process->state()!=QProcess::NotRunning) process->kill();
-        });
+        auto process=newWorker();
         connect(process,&QProcess::errorOccurred,this,[this,process] {
             notice->setText("无法运行识别器。"+process->errorString());
         });
@@ -262,7 +418,7 @@ class Review final : public QDialog {
         process->closeWriteChannel();
     }
 public:
-    explicit Review(QWidget *parent) : QDialog(parent) {
+    explicit Review(QWidget *parent) : RecognitionDialog(parent) {
         setWindowTitle("AstraShot · 文字识别");
         setAttribute(Qt::WA_DeleteOnClose);
         setObjectName("recognition");
@@ -275,6 +431,10 @@ public:
         top->addSpacing(5);
         top->addWidget(label("本机处理","badge"));
         top->addStretch();
+        auto *formula=button("公式",Formula,"",[this]{recognizeFormula(original->picture(),this);});
+        formula->setToolTip("识别原图中的公式，截图选区内可按 Shift+E 直接打开");
+        formula->setStyleSheet("QPushButton{padding:6px 9px;}");
+        top->addWidget(formula);
         auto *compare=button("对照原图",Eye,"",[this]{
             const bool show=original->isHidden();
             original->setVisible(show);
@@ -397,6 +557,12 @@ public:
 
 void recognize(QImage image,QWidget *parent) {
     auto *review=new Review(parent);
+    review->show();
+    review->start(std::move(image));
+}
+
+void recognizeFormula(QImage image,QWidget *parent) {
+    auto *review=new FormulaReview(parent);
     review->show();
     review->start(std::move(image));
 }

@@ -1,4 +1,5 @@
 #include "windows.h"
+#include "toolprocess.h"
 #include "scrollpage.h"
 #include <QStackedLayout>
 #include "profile.h"
@@ -269,9 +270,7 @@ void PinWindow::cancelRecognition() {
     if(!recognizer)return;
     auto process=recognizer;
     recognizer=nullptr;
-    process->disconnect(this);
-    if(process->state()!=QProcess::NotRunning)process->kill();
-    process->deleteLater();
+    cancelToolProcess(process,this);
     identify->setChecked(false);
     identify->setToolTip("直接选字  I");
 }
@@ -341,7 +340,7 @@ void PinWindow::keyPressEvent(QKeyEvent *e) {
         else hint(groupLocked?"按 G 管理分组锁定":"按 L 解锁后关闭");
     }
     else if(e->key()==Qt::Key_L) toggle();
-    else if(e->key()==Qt::Key_E) emit action(Output::OCR,image);
+    else if(e->key()==Qt::Key_E) emit action(e->modifiers().testFlag(Qt::ShiftModifier)?Output::Formula:Output::OCR,image);
     else if(e->key()==Qt::Key_I) toggleText();
     else if(e->key()==Qt::Key_Space) emit edit(image);
     else if(e->key()==Qt::Key_F2) rename();
@@ -371,6 +370,7 @@ void PinWindow::menu(QPoint pos) {
     popup.addAction("另存为        Ctrl+S",[this]{emit action(Output::Save,image);});
     popup.addAction("编辑标注\tSpace",[this]{emit edit(image);});
     popup.addAction("文字识别    E",[this]{emit action(Output::OCR,image);});
+    popup.addAction("公式识别\tShift+E",[this]{emit action(Output::Formula,image);});
     popup.addSeparator();
     popup.addAction(glyph(Palette,border),"移动或管理分组 · "+QString(groupName).replace("&","&&")+"\tG",[this]{emit groups();});
     popup.addAction(glyph(Focus),thumbnail?"恢复完整贴图\tR":"聚焦缩略图\tR",[this]{toggleThumbnail();})->setEnabled(!isLocked());

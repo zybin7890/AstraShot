@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "translate.h"
+#include "toolprocess.h"
 #include "ui.h"
 #include <QApplication>
 #include <QClipboard>
@@ -87,17 +88,7 @@ class Translation final : public QDialog {
     void cancel() {
         auto *p=std::exchange(active,nullptr);
         if (!p) return;
-        p->disconnect(this);
-        if (p->state()==QProcess::NotRunning) p->deleteLater();
-        else {
-            p->setParent(qApp);
-            connect(p,&QProcess::finished,p,&QObject::deleteLater);
-            connect(p,&QProcess::errorOccurred,p,[p](QProcess::ProcessError error) {
-                if (error==QProcess::FailedToStart) p->deleteLater();
-            });
-            if (p->state()==QProcess::Starting) connect(p,&QProcess::started,p,&QProcess::kill);
-            p->kill();
-        }
+        cancelToolProcess(p,this);
         busy=false;
     }
     void launch(const QString &folder,const QStringList &args,const QByteArray &text,

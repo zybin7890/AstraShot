@@ -162,7 +162,7 @@ void Canvas::actions() {
            <<actionButton(Redo,"重做  Ctrl+Y",[this]{undo(true);})
            <<actionButton(Record,"短录屏  G",[this]{emit requested(Output::Record);})
            <<actionButton(Join,"长截图  L",[this]{emit requested(Output::Long);})
-           <<actionButton(Scan,"文字识别  E",[this]{emit requested(Output::OCR);})
+           <<actionButton(Scan,"文字识别  E\n公式识别  Shift+E",[this]{emit requested(Output::OCR);})
            <<actionButton(Pin,"贴到桌面  Ctrl+T",[this]{emit requested(Output::Pin);})
            <<actionButton(Save,"另存为  Ctrl+S",[this]{emit requested(Output::Save);})
            <<actionButton(Close,"取消  Esc",[this]{close();})
@@ -971,7 +971,7 @@ void Canvas::keyPressEvent(QKeyEvent *e) {
     if (key==Qt::Key_O) return setTool(Tool::Oval);
     if (key==Qt::Key_G) return emit requested(Output::Record);
     if (key==Qt::Key_L) return emit requested(Output::Long);
-    if (key==Qt::Key_E) return emit requested(Output::OCR);
+    if (key==Qt::Key_E) return emit requested(shift?Output::Formula:Output::OCR);
     if (shift) {
         QString symbols=")!@#$%^&*(";
         auto i=symbols.indexOf(QChar(ushort(key)));

@@ -304,6 +304,7 @@ void Studio::editor(QImage image,bool selectAll,bool copyOnSelect) {
             if(!archived) QMessageBox::warning(c,"自动保存失败",error);
         }
         if(action==Output::OCR) {recognize(result,c);return;}
+        if(action==Output::Formula) {recognizeFormula(result,c);return;}
         if(output(c,action,result)) c->close();
     });
     connect(c,&QObject::destroyed,this,[this,restore]{
@@ -372,6 +373,7 @@ bool Studio::output(QWidget *parent,Output action,QImage frame) {
     case Output::Pin:pin(frame);break;
     case Output::Copy:qApp->clipboard()->setImage(frame);break;
     case Output::OCR:recognize(frame,parent);return true;
+    case Output::Formula:recognizeFormula(frame,parent);return true;
     default:return false;
     }
     if(!remember(frame)) QMessageBox::warning(parent,"历史记录","操作已完成，但无法写入本地历史。");

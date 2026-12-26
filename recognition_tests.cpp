@@ -8,6 +8,9 @@
 #include <QFile>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
+#include <QProcess>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QScrollBar>
 #include <QStandardPaths>
@@ -99,6 +102,106 @@ private slots:
         auto file=dir.filePath("宽表.xlsx");
         QVERIFY(saveExcel(file,wide,error));
         QVERIFY(read(file).contains("AC1"));
+    }
+    void formula() {
+        if(qApp->platformName()!="offscreen" && qEnvironmentVariable("USER")!="astratest")
+            QSKIP("clipboard test requires the isolated desktop");
+        theme();
+        QWidget host;
+        const auto path=qEnvironmentVariable("ASTRASHOT_FORMULA_TEST");
+        const auto img=path.isEmpty()?QImage{}:QImage(path);
+        QVERIFY(path.isEmpty() || !img.isNull());
+        recognizeFormula(img,&host);
+        auto *d=host.findChild<QDialog*>("formulaRecognition");
+        QVERIFY(d);
+        auto *src=d->findChild<QPlainTextEdit*>("formulaSource");
+        auto *copy=d->findChild<QPushButton*>("primary");
+        auto *msg=d->findChild<QLabel*>("formulaStatus");
+        QVERIFY(src && copy && msg);
+        QTRY_VERIFY_WITH_TIMEOUT(!src->isReadOnly(),180000);
+        d->activateWindow();
+        src->setFocus();
+        QCoreApplication::processEvents();
+        auto shot=[d](const QString &name) {
+            auto root=qEnvironmentVariable("ASTRASHOT_OCR_SHOTS");
+            if (!root.isEmpty()) QVERIFY(d->grab().save(QDir(root).filePath(name+".png")));
+        };
+        if(!path.isEmpty()) {
+            const auto text=src->toPlainText();
+            QVERIFY2(text.contains("\\pm") && text.contains("\\sqrt") && text.contains("4a") &&
+                      text.contains("2a") && text.startsWith("x="),qPrintable(msg->text()+text));
+            QVERIFY(copy->isEnabled());
+            shot("formula");
+            copy->click();
+            QCOMPARE(qApp->clipboard()->text(),text);
+        } else {
+            QVERIFY(!copy->isEnabled());
+            QVERIFY(msg->text().contains("选区"));
+        }
+        src->selectAll();
+        QTest::keyClicks(src,"a^2+b^2=c^2");
+        const auto plain=QString("a^2+b^2=c^2");
+        QCOMPARE(src->toPlainText(),plain);
+        QVERIFY(copy->isEnabled());
+        QTest::keyClick(src,Qt::Key_Return,Qt::ControlModifier);
+        QCOMPARE(qApp->clipboard()->text(),plain);
+        auto select=[d](QString name) {
+            for(auto *b:d->findChildren<QPushButton*>())
+                if(b->text()==name){b->click();return b->isChecked();}
+            return false;
+        };
+        QVERIFY(select("行内"));
+        copy->click();
+        QCOMPARE(qApp->clipboard()->text(),"$"+plain+"$");
+        QVERIFY(select("独立行"));
+        copy->click();
+        QCOMPARE(qApp->clipboard()->text(),"\\[\n"+plain+"\n\\]");
+        d->resize(424,340);
+        QCoreApplication::processEvents();
+        shot("formula-small");
+        src->setPlainText("   ");
+        QVERIFY(!copy->isEnabled());
+        d->close();
+    }
+    void cancelDuringRecognition() {
+        const auto path=qEnvironmentVariable("ASTRASHOT_FORMULA_TEST");
+        QWidget host;
+        auto closeBusy=[&](const QString &name,bool destroy) {
+            QPointer<QDialog> dialog=host.findChild<QDialog*>(name);
+            QVERIFY(dialog);
+            QPointer<QProcess> worker;
+            QTRY_VERIFY_WITH_TIMEOUT((worker=dialog->findChild<QProcess*>()) &&
+                                     worker->state()==QProcess::Running,10000);
+            if(destroy)delete dialog.data();
+            else QTest::keyClick(dialog.data(),Qt::Key_Escape);
+            QTRY_VERIFY(dialog.isNull());
+            QTRY_VERIFY_WITH_TIMEOUT(worker.isNull(),5000);
+        };
+#ifdef Q_OS_UNIX
+        // Keep OCR busy while closing the dialog, independent of CPU speed.
+        QTemporaryDir bin;
+        QVERIFY(bin.isValid());
+        QFile file(bin.filePath("tesseract"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("#!/bin/sh\nexec /bin/sleep 25\n");
+        file.close();
+        QVERIFY(file.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
+        const auto oldPath=qgetenv("PATH");
+        auto restore=qScopeGuard([oldPath]{qputenv("PATH",oldPath);});
+        qputenv("PATH",bin.path().toUtf8()+":"+oldPath);
+        QImage sample(200,70,QImage::Format_RGB32);
+        sample.fill(Qt::white);
+        for(bool destroy:{false,true}) {
+            recognize(sample,&host);
+            closeBusy("recognition",destroy);
+        }
+#else
+        if(path.isEmpty())QSKIP("requires the optional formula helper");
+#endif
+        if(!path.isEmpty()) {
+            recognizeFormula(QImage(path),&host);
+            closeBusy("formulaRecognition",false);
+        }
     }
     void translationUnavailable() {
         QWidget host;

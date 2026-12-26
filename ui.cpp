@@ -68,6 +68,8 @@ QIcon glyph(Icon icon,QColor c) {
     case Undo:{stroke({{9,5},{4,10},{9,15}});QPainterPath arc;arc.moveTo(4,10);
         arc.lineTo(12,10);arc.quadTo(20,10,20,19);p.drawPath(arc);break;}
     case Scan:corners();p.drawLine(7,10,17,10);p.drawLine(7,14,14,14);break;
+    case Formula:p.drawLine(3,13,6,13);p.drawLine(6,13,9,20);p.drawLine(9,20,13,4);
+        p.drawLine(13,4,22,4);p.drawLine(14,11,20,17);p.drawLine(14,17,20,11);break;
     case Join:p.drawRoundedRect(QRectF(5,2,14,20),2,2);p.drawLine(3,12,21,12);
         stroke({{10,8},{12,6},{14,8}});stroke({{10,16},{12,18},{14,16}});break;
     case Pin:stroke({{12,3},{21,12},{18,11},{14,15},{14,19},{5,10},{9,10},{13,6},{12,3}});

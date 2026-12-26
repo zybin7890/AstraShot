@@ -7,7 +7,7 @@
 class QSpinBox;
 class QComboBox;
 
-enum class Output { Copy, Save, QuickSave, Pin, OCR, Long, Record };
+enum class Output { Copy, Save, QuickSave, Pin, OCR, Long, Record, Formula };
 class Canvas final : public QWidget {
     Q_OBJECT
 public:
