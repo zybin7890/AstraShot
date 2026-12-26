@@ -15,6 +15,8 @@ public:
     void open(const QString &file);
     void editor(QImage image,bool selectAll,bool copyOnSelect=false);
     void startLong(QImage first={},QRect crop={},QSize full={});
+signals:
+    void groupsChanged();
 public slots:
     void invoke(const QString &command);
 protected:
@@ -35,10 +37,21 @@ private:
     QPushButton *clear;
     bool busy=false;
     void startCapture(int seconds=0,LongWindow *join=nullptr,bool copyOnSelect=false);
-    QImage lastPin;
-    PinWords lastWords;
-    QString lastTitle;
+    struct Group {QString name; QColor color; bool locked=false;};
+    struct Closed {int group; QImage image; PinWords words; QString title; PinView view;};
+    QMap<int,Group> groups{{0,{"默认分组",QColor("#00877d")}}};
+    int group=0,nextGroup=1;
+    QList<Closed> recentlyClosed;
     QList<QPointer<PinWindow>> pins;
+    QPointer<QDialog> groupPanel;
+    QPushButton *groupButton=nullptr;
+    QList<PinWindow*> currentPins() const;
+    int lastClosed() const;
+    void chooseGroup(int id);
+    void updateGroup();
+    void groupManager(PinWindow *selected=nullptr);
+    void exitPassing();
+    void groupMenu(QMenu *menu);
     void restorePin();
     void togglePins();
     void closeUnlocked();
@@ -47,7 +60,7 @@ private:
     void settings();
     void clipboardPin();
     void readClipboard();
-    void pin(QImage image,PinWords words={},QString caption={});
+    PinWindow *pin(QImage image,PinWords words={},QString caption={});
     void showHome();
     bool output(QWidget *sender,Output action,QImage image);
     void trayMenu();

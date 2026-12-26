@@ -4,7 +4,7 @@
 
 ## 在 KDE Plasma 安装
 
-Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.2.1_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.3.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
 
 ## 从源码构建
 
@@ -12,7 +12,7 @@ Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./as
 
 ```sh
 sudo apt install build-essential cmake ninja-build qt6-base-dev pkg-config libgstreamer-plugins-base1.0-dev
-sudo apt install ffmpeg gstreamer1.0-plugins-base gstreamer1.0-pipewire
+sudo apt install ffmpeg qt6-image-formats-plugins gstreamer1.0-plugins-base gstreamer1.0-pipewire
 sudo apt install qt6-wayland xdg-desktop-portal xdg-desktop-portal-kde \
     tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-cjk
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -50,11 +50,11 @@ Wayland 使用 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-por
 
 Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，可用不透明实心矩形，导出后再检查一遍。
 
-### GIF 与 MP4 短录屏
+### MP4、GIF 与 WebP 短录屏
 
 从主窗口、系统托盘、应用菜单或截图选区的 G 键进入短录屏。点击「选择画面」后，Wayland 由 [XDG ScreenCast Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) 让本人选择一个屏幕或窗口。程序只将该次授权的连接和视频节点交给 GStreamer，不保存下次免确认的授权令牌。关闭共享、取消或拒绝授权后不会自动切换到其他桌面来源。X11 复用 Qt 原生 QScreen，选用鼠标所在的屏幕。
 
-预览取第一帧作为静态底图，可拖动框选并右键恢复全画面。截图入口的旧选区仅在画面尺寸一致时预填，请确认录制范围。选择格式和倒计时后点击「开始录制」。录屏最长 60 秒，只录画面。MP4 使用 H.264、20 fps、最长边 1920 像素，奇数边会在右侧或底部补齐到偶数。循环 GIF 为 12 fps、最长边 960 像素。小图不放大。
+预览取第一帧作为静态底图，可拖动框选并右键恢复全画面。截图入口的旧选区仅在画面尺寸一致时预填，请确认录制范围。选择格式和倒计时后点击「开始录制」。录屏最长 60 秒，只录画面。MP4 使用 H.264、20 fps、最长边 1920 像素，奇数边会在右侧或底部补齐到偶数。循环 GIF 为 12 fps，动态 WebP 为 20 fps，两者最长边均为 960 像素。小图不放大。
 
 - 倒计时可选 3 秒、5 秒或立即开始。共享整个屏幕时，控制窗口也可能出现在视频内，可在倒计时期间最小化或移出选区。
 - 暂停时保持共享连接，不向文件写入帧。点击继续便可接着录制。窗口内 Ctrl+Enter 或托盘「停止录制」可正常结束。Esc 或「取消」丢弃当前段，包括尚未另存的编码结果。
@@ -63,19 +63,25 @@ Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，�
 
 ### 贴图和文字识别
 
-复制图片、图片文件、文字或颜色值后，在主窗口按 Ctrl+2 贴出。颜色支持 #RGB、#RRGGBB 和 rgb(10, 131, 120)。色卡上能直接复制十六进制或 RGB 值。
+复制图片、图片文件、文字或颜色值后，在主窗口或分组管理中按 Ctrl+2 贴出。颜色支持 #RGB、#RRGGBB 和 rgb(10, 131, 120)。色卡上能直接复制十六进制或 RGB 值。
 
 | 操作 | 用法 |
 | --- | --- |
 | 直接选字 | 按 I 启动本地识别，拖选后按 Ctrl+C。双击选一行，Ctrl+A 全选。再次按 I 退出。纯文字贴图自带选字功能 |
 | 移动和缩放 | 拖动贴图，选字时按住 Alt 拖动。滚轮缩放，Ctrl 或 Shift 加滚轮调整不透明度。X11 上可用方向键微移 |
 | 标注和命名 | Space 进入标注，E 打开文字识别窗口，F2 设置名称 |
-| 多张贴图 | Tab 或 Shift+Tab 切换，V 单独显示或恢复。Ctrl+Shift+2 隐藏或显示全部。也可从托盘恢复 |
-| 锁定和关闭 | L 锁定，T 切换置顶，0 恢复原大小，R 旋转。Esc 退出选字或关闭贴图。Alt+2 关闭所有未锁定贴图，Ctrl+3 恢复最近关闭的一张 |
+| 多张贴图 | Tab 或 Shift+Tab 切换，V 单独显示或恢复。Ctrl+Shift+2 隐藏或显示本组。也可从托盘恢复 |
+| 贴图分组 | 主窗口或托盘打开「贴图分组」，也可在贴图上按 G。勾选多张，选已有组或「新建分组并移入」，再点「移动所选」。切组后只显示该组，贴图边框使用分组颜色 |
+| 锁定分组 | 「锁定本组」保护本组位置、缩放和关闭操作。解锁后保留原有的单张锁定状态。锁定的贴图不参与批量移动 |
+| 聚焦缩略图 | R 切换缩略图，Shift 加双击以鼠标所在位置为中心。右键拖选重新框定区域，Shift 加左键拖动平移。滚轮缩放与原图分别记忆。复制图片、保存和标注仍使用完整图片 |
+| 鼠标穿透 | 仅可从贴图右键菜单手动开启。绿色边框和独立控制窗提示当前状态。拖动控制窗标题栏可移动，滑块调整穿透期间的不透明度。点击「退出穿透」、关闭控制窗或最小化即可恢复。托盘和分组管理另有「退出全部穿透」 |
+| 锁定和关闭 | L 锁定单张，T 切换置顶，0 恢复原大小。1 顺时针旋转，2 逆时针旋转。Esc 退出选字或关闭贴图。Alt+2 关闭本组未锁定贴图，Ctrl+3 从最近关闭的一张开始逐张恢复本组贴图 |
 
 在 Wayland 上首次通过快捷方式贴图时，程序会先等窗口获得焦点再读取剪贴板。如果桌面系统未主动切换焦点，点击提示窗口即可。
 
-切换、恢复与关闭快捷键需要贴图或主窗口处于活动状态。最近关闭的贴图仅在当前进程保留。Wayland 的置顶、移动和窗口位置最终由合成器控制。
+切换、恢复与关闭快捷键需要贴图、分组管理或主窗口处于活动状态。分组和关闭记录只在进程内保留，退出后清空。各组共享最近 24 张和约 128 MiB 的图像预算，单张超限时仅保留最近一张。已启用的截图历史、自动保存仍按原设置工作。
+
+切换分组、批量隐藏、锁定分组或关闭贴图时退出穿透。不会自动开启穿透，恢复贴图也不会沿用穿透。Wayland 上的穿透、置顶、移动、窗口焦点和位置由合成器决定，可能无法穿透或原位恢复。先在普通窗口上验证效果，再用于需要对照的应用。
 
 识别由本机 Tesseract 进程执行。程序将 PNG 数据通过标准输入交给识别器，从标准输出接收文字，默认语言为简体中文和英语。可在识别窗口校对、选择和复制。程序不需要在线识别服务。
 
@@ -112,7 +118,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-测试需要 Qt Test 和 offscreen 平台插件。测试图由程序自行绘制，设置和历史均使用独立临时目录。测试不调用桌面截图，预览输出到构建目录的 previews。滚动拼接测试用独立绘制的完整页面逐像素校验接缝和保存结果，包含固定栏、慢滚、重复内容、回滚、错位和暂停恢复。安装 Tesseract 和中英文语言包可一并验证实际 OCR。安装 ffmpeg 和 ffprobe 后，测试使用自绘的活动画面检验暂停、继续、取消、倒计时、保存重试及音视频轨数量，生成 synthetic.mp4、synthetic.gif。离屏测试无法验证 KDE 授权弹窗、真实桌面、窗口管理器和托盘行为。
+测试需要 Qt Test 和 offscreen 平台插件。测试图由程序自行绘制，设置和历史均使用独立临时目录。测试不调用桌面截图，预览输出到构建目录的 previews。滚动拼接测试用独立绘制的完整页面逐像素校验接缝和保存结果，包含固定栏、慢滚、重复内容、回滚、错位和暂停恢复。安装 Tesseract 和中英文语言包可一并验证实际 OCR。安装 ffmpeg 和 ffprobe 后，测试使用自绘的活动画面检验暂停、继续、取消、倒计时、保存重试及音视频轨数量，生成 synthetic.mp4、synthetic.gif 和 synthetic.webp。离屏测试无法验证 KDE 授权弹窗、真实桌面、窗口管理器和托盘行为。
 
 ## 来源和许可
 

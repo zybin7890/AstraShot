@@ -110,7 +110,9 @@ Recorder::Recorder(QRect crop,QSize source,FrameSource provider):
     options=new QWidget;
     auto row=new QHBoxLayout(options);row->setContentsMargins(0,0,0,0);
     format=new QComboBox;format->setObjectName("videoFormat");
-    format->addItems({"MP4   ·   20 fps","GIF   ·   12 fps"});
+    format->addItem("MP4   ·   20 fps",QVariant::fromValue(VideoEncoder::Format::Mp4));
+    format->addItem("GIF   ·   12 fps",QVariant::fromValue(VideoEncoder::Format::Gif));
+    format->addItem("WebP   ·   20 fps",QVariant::fromValue(VideoEncoder::Format::WebP));
     delay=new QComboBox;delay->setObjectName("videoDelay");
     for(auto item:{delay,format}) item->setStyleSheet(
         "QComboBox{padding:7px 9px;border-radius:10px;}"
@@ -175,7 +177,7 @@ void Recorder::setStage(Stage s) {
     switch(s) {
     case Idle:
         badge->setText("仅画面");
-        explanation->setText("MP4 最长边 1920 px，GIF 最长边 960 px。单段最多 60 秒，均不录音。");
+        explanation->setText("MP4 最长边 1920 px，GIF 和 WebP 最长边 960 px。最多 60 秒，仅录画面。");
         accept("选择画面",Focus);break;
     case Waiting:
         badge->setText("等待画面");
@@ -290,7 +292,7 @@ void Recorder::begin() {
         emit fileReady();
     },Qt::QueuedConnection);
     QString error;
-    if(!video->start(region,format->currentIndex()==1,error)) return reset(error);
+    if(!video->start(region,format->currentData().value<VideoEncoder::Format>(),error)) return reset(error);
     elapsed=0;
     setStage(Recording);
     clock.start();timer.start(20);

@@ -10,10 +10,21 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QContextMenuEvent>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QTimer>
 
 class Pins final:public QObject {
     Q_OBJECT
-    static void capture(PinWindow &pin,const QString &name) {
+    static QPushButton *buttonNamed(QWidget *w,const QString &name) {
+        for(auto b:w->findChildren<QPushButton*>())if(b->text().startsWith(name) || b->toolTip()==name)return b;
+        return nullptr;
+    }
+    static void capture(QWidget &pin,const QString &name) {
         const QString path=qEnvironmentVariable("ASTRASHOT_TEST_PINS");
         if(!path.isEmpty())QVERIFY(pin.grab().save(QDir(path).filePath(name+".png")));
     }
@@ -59,7 +70,7 @@ private slots:
         QTest::keyClick(&pin,Qt::Key_C,Qt::ControlModifier);
         QCOMPARE(qApp->clipboard()->text(),QStringLiteral("#0A8378"));
         capture(pin,"color");
-        QTest::keyClick(&pin,Qt::Key_R);
+        QTest::keyClick(&pin,Qt::Key_1);
         auto point=pin.textPositions().at(1).bounds.center().toPoint()+QPoint(3,3);
         QTest::mouseClick(&pin,Qt::LeftButton,{},point);
         QCOMPARE(pin.selectedText(),QStringLiteral("rgb(10, 131, 120)"));
@@ -125,6 +136,193 @@ private slots:
         QVERIFY(two->isVisible());
         QTRY_VERIFY(restored.isNull());
         two->close();QTRY_VERIFY(two.isNull());
+    }
+    void focusedThumbnail() {
+        QImage source(548,364,QImage::Format_RGB32);source.fill(QColor("#1b4d58"));
+        QPainter p(&source);p.setPen(Qt::white);
+        auto f=qApp->font();f.setBold(true);f.setPixelSize(27);p.setFont(f);
+        p.drawText(34,53,"北湾  /  里程记录");
+        p.setPen(Qt::NoPen);p.setBrush(QColor("#d6f5de"));
+        p.drawRoundedRect(36,95,212,100,12,12);
+        p.setPen(QColor("#14534e"));p.drawText(63,154,"12.76 km");
+        p.setPen(Qt::white);f.setPixelSize(17);p.setFont(f);
+        p.drawText(36,252,"湖畔步道    08:30  —  11:50");p.end();
+        PinWindow pin(source);pin.show();qApp->processEvents();
+        auto drag=[&](Qt::MouseButton button,QPoint from,QPoint to,Qt::KeyboardModifiers mods={}) {
+            QTest::mousePress(&pin,button,mods,from);
+            QTest::mouseMove(&pin,to);
+            QTest::mouseRelease(&pin,button,mods,to);
+        };
+        auto full=pin.size();const auto scale=pin.zoomLevel();
+        capture(pin,"detail-full");
+        drag(Qt::RightButton,{39,98},{251,198});
+        QVERIFY(pin.isThumbnail());
+        QCOMPARE(pin.view().focus,QPointF(142,145));
+        QCOMPARE(pin.size(),QSize(324,155));
+        capture(pin,"detail-crop");
+        auto clipped=pin.grab().toImage();
+        QCOMPARE(clipped.pixelColor(42,38),QColor("#d6f5de"));
+        auto original=pin.view();
+        QWheelEvent wheel({90,57},{90,57},{},{0,120},Qt::NoButton,{},Qt::NoScrollPhase,false);
+        qApp->sendEvent(&pin,&wheel);
+        QVERIFY(pin.zoomLevel()>original.detail);
+        const auto zoomed=pin.view();
+        drag(Qt::LeftButton,{130,85},{80,65},Qt::ShiftModifier);
+        const auto focus=pin.view().focus;
+        QVERIFY(focus.x()>zoomed.focus.x() && focus.y()>zoomed.focus.y());
+        QTest::keyClick(&pin,Qt::Key_R);
+        QCOMPARE(pin.size(),full);QCOMPARE(pin.zoomLevel(),scale);
+        QTest::keyClick(&pin,Qt::Key_R);
+        QCOMPARE(pin.zoomLevel(),zoomed.detail);QCOMPARE(pin.view().focus,focus);
+        QSignalSpy copy(&pin,&PinWindow::action);
+        QTest::keyClick(&pin,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(copy.count(),1);QCOMPARE(copy.first().at(1).value<QImage>(),source);
+        QTest::mouseDClick(&pin,Qt::LeftButton,Qt::ShiftModifier,{132,67});
+        QVERIFY(!pin.isThumbnail());QCOMPARE(pin.size(),full);
+        QTest::mouseDClick(&pin,Qt::LeftButton,Qt::ShiftModifier,{312,162});
+        QVERIFY(pin.isThumbnail());QCOMPARE(pin.view().focus,QPointF(309,159));
+        QTest::keyClick(&pin,Qt::Key_L);
+        QTest::keyClick(&pin,Qt::Key_R);
+        QVERIFY(pin.isThumbnail());
+        QTest::keyClick(&pin,Qt::Key_L);
+        QTest::keyClick(&pin,Qt::Key_1);QTest::keyClick(&pin,Qt::Key_2);
+        QCOMPARE(pin.view().focus,QPointF(309,159));
+        QTest::keyClick(&pin,Qt::Key_R);
+        QCOMPARE(pin.size(),full);
+    }
+    void recoveryControl() {
+        QImage frame(440,245,QImage::Format_RGB32);frame.fill(QColor("#1b4d58"));
+        QPainter painter(&frame);
+        painter.setPen(Qt::white);painter.drawText(frame.rect(),Qt::AlignCenter,"鼠标穿透    ·    预览");
+        painter.end();
+        PinWindow pin(frame);pin.show();qApp->processEvents();
+        QVERIFY(!pin.passesInput());
+        auto enable=[&]{
+            bool found=false;
+            QTimer::singleShot(0,&pin,[&]{
+                auto popup=qobject_cast<QMenu*>(qApp->activePopupWidget());
+                if(!popup)return;
+                for(auto a:popup->actions())if(a->text().startsWith("开启鼠标穿透")){
+                    found=true;a->trigger();break;
+                }
+                popup->close();
+            });
+            QContextMenuEvent ev(QContextMenuEvent::Keyboard,{50,50},pin.mapToGlobal(QPoint(50,50)));
+            qApp->sendEvent(&pin,&ev);
+            QVERIFY(found);QVERIFY(pin.passesInput());
+        };
+        auto control=[]()->QDialog*{
+            for(auto w:qApp->topLevelWidgets())
+                if(w->objectName()=="passRecovery" && w->isVisible())return qobject_cast<QDialog*>(w);
+            return nullptr;
+        };
+        enable();
+        QTest::qWait(425);
+        auto panel=control();QVERIFY(panel);QVERIFY(pin.passesInput());
+        QVERIFY(!panel->parentWidget());
+        QVERIFY(!panel->windowFlags().testFlag(Qt::WindowTransparentForInput));
+        QVERIFY(pin.windowFlags().testFlag(Qt::WindowTransparentForInput));
+        auto slider=panel->findChild<QSlider*>();QVERIFY(slider);
+        QCOMPARE(slider->value(),50);slider->setValue(36);
+        auto sample=pin.grab().toImage().pixelColor(20,30);
+        QVERIFY(sample.alpha()<110 && sample.alpha()>80);
+        capture(*panel,"pass-control");capture(pin,"pass-preview");
+        auto end=buttonNamed(panel,"退出穿透");QVERIFY(end);
+        end->click();
+        QVERIFY(!pin.passesInput());QVERIFY(!control());
+        QVERIFY(!pin.windowFlags().testFlag(Qt::WindowTransparentForInput));
+        QCOMPARE(pin.grab().toImage().pixelColor(20,30).alpha(),255);
+        enable();panel=control();QVERIFY(panel);panel->close();
+        QVERIFY(!pin.passesInput());
+        enable();panel=control();QVERIFY(panel);panel->showMinimized();
+        QTRY_VERIFY_WITH_TIMEOUT(!pin.passesInput(),1200);
+        enable();panel=control();QVERIFY(panel);panel->deleteLater();
+        QTRY_VERIFY_WITH_TIMEOUT(!pin.passesInput(),1200);
+    }
+    void pinGroups() {
+        Studio app(false);app.show();
+        auto add=[&app](QString text,QString caption)->PinWindow*{
+            auto before=qApp->topLevelWidgets();
+            qApp->clipboard()->setText(text);app.invoke("pin");
+            for(auto w:qApp->topLevelWidgets())if(auto pin=qobject_cast<PinWindow*>(w);pin && !before.contains(pin)){
+                pin->setCaption(caption);return pin;
+            }
+            return nullptr;
+        };
+        QPointer<PinWindow> a=add("#007870","湖水色");
+        QPointer<PinWindow> b=add("周五  09:30\n北湾步道集合","路线安排");
+        QPointer<PinWindow> c=add("#cd8032","路标色");
+        QVERIFY(a && b && c);QCOMPARE(a->groupId(),0);
+        QTest::keyClick(c,Qt::Key_L);
+        QTest::keyClick(a,Qt::Key_G);
+        auto panel=app.findChild<QDialog*>("pinGroups");QVERIFY(panel && panel->isVisible());
+        auto list=panel->findChild<QListWidget*>();QVERIFY(list);
+        QCOMPARE(list->count(),3);
+        QCOMPARE(list->item(0)->checkState(),Qt::Checked);
+        QVERIFY(!(list->item(2)->flags()&Qt::ItemIsEnabled));
+        list->item(1)->setCheckState(Qt::Checked);
+        qApp->processEvents();capture(*panel,"group-select");
+        auto move=buttonNamed(panel,"移动所选");QVERIFY(move && move->isEnabled());
+        move->click();
+        auto form=panel->findChild<QDialog*>("groupEdit");
+        QVERIFY(form && form->isVisible());
+        auto name=form->findChild<QLineEdit*>();QVERIFY(name);
+        name->setText("北湾徒步");
+        auto color=buttonNamed(form,"#8059cd");QVERIFY(color);
+        color->click();capture(*form,"group-create");
+        auto confirm=buttonNamed(form,"创建并移入");QVERIFY(confirm);
+        confirm->click();qApp->processEvents();
+        QCOMPARE(a->groupId(),1);QCOMPARE(b->groupId(),1);
+        QCOMPARE(a->groupColor(),QColor("#8059cd"));
+        QVERIFY(a->isVisible() && b->isVisible() && !c->isVisible());
+        capture(*a,"group-card");capture(*panel,"group-active");
+        auto source=panel->findChild<QComboBox*>("groupSource");
+        QVERIFY(source);QCOMPARE(source->count(),2);
+        auto choose=[source](int i){
+            source->setCurrentIndex(i);source->activated(i);qApp->processEvents();
+        };
+        QTest::keyClick(b,Qt::Key_L);
+        auto freeze=buttonNamed(panel,"锁定本组");QVERIFY(freeze);
+        freeze->click();
+        QVERIFY(a->isLocked() && b->isLocked());
+        capture(*panel,"group-locked");
+        QTest::keyClick(a,Qt::Key_R);QVERIFY(!a->isThumbnail());
+        choose(0);QVERIFY(c->isVisible() && !a->isVisible() && !b->isVisible());
+        QTest::keyClick(c,Qt::Key_V);QVERIFY(!a->isVisible() && !b->isVisible());
+        choose(1);QVERIFY(a->isLocked());freeze->click();
+        QVERIFY(!a->isLocked() && b->isLocked());
+        QTest::keyClick(a,Qt::Key_R);QVERIFY(a->isThumbnail());
+        a->close();QTRY_VERIFY(a.isNull());
+        choose(0);
+        QTest::keyClick(c,Qt::Key_L);c->close();QTRY_VERIFY(c.isNull());
+        choose(1);
+        panel->activateWindow();QTRY_VERIFY(panel->isActiveWindow());
+        QTest::keyClick(panel,Qt::Key_3,Qt::ControlModifier);
+        for(auto w:qApp->topLevelWidgets())
+            if(auto pin=qobject_cast<PinWindow*>(w);pin && pin!=b && pin->isVisible())a=pin;
+        QVERIFY(a);QCOMPARE(a->caption(),QStringLiteral("湖水色"));
+        QVERIFY(a->isThumbnail());QCOMPARE(a->textPositions().size(),2);
+        QCOMPARE(a->groupId(),1);QVERIFY(!a->passesInput());
+        choose(0);QVERIFY(!b->isVisible());
+        auto restore=buttonNamed(panel,"恢复上一张");QVERIFY(restore && restore->isEnabled());
+        restore->click();c=visiblePin();QVERIFY(c);
+        QCOMPARE(c->caption(),QStringLiteral("路标色"));
+        QVERIFY(!restore->isEnabled());
+        choose(1);
+        list->item(0)->setCheckState(Qt::Unchecked);
+        for(int i=0;i<list->count();++i)if(list->item(i)->flags()&Qt::ItemIsEnabled)list->item(i)->setCheckState(Qt::Checked);
+        auto dest=panel->findChild<QComboBox*>("groupTarget");QVERIFY(dest);
+        dest->setCurrentIndex(dest->findData(0));move->click();
+        QCOMPARE(a->groupId(),0);QVERIFY(!b->isVisible() && a->isVisible() && c->isVisible());
+        app.hide();
+        panel->activateWindow();QTRY_VERIFY(panel->isActiveWindow());
+        qApp->clipboard()->setText("#006599");
+        QTest::keyClick(panel,Qt::Key_2,Qt::ControlModifier);
+        QTRY_COMPARE(list->count(),3);
+        QPointer<PinWindow> added=list->item(2)->data(Qt::UserRole).value<PinWindow*>();
+        QVERIFY(added && added->groupId()==0);added->close();QTRY_VERIFY(added.isNull());
+        panel->close();a->close();b->close();c->close();
+        QTRY_VERIFY(a.isNull() && b.isNull() && c.isNull());
     }
     void tesseract() {
         if(QStandardPaths::findExecutable("tesseract").isEmpty())QSKIP("requires local tesseract");

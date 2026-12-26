@@ -37,18 +37,20 @@ void VideoEncoder::discard() {
         encoder.waitForFinished(1500);
     }
 }
-bool VideoEncoder::start(QRect source,bool gif,QString &error) {
+bool VideoEncoder::start(QRect source,Format type,QString &error) {
     auto program=QStandardPaths::findExecutable("ffmpeg");
     if(program.isEmpty()) {error="缺少系统 FFmpeg，请安装 ffmpeg。";return false;}
     if(source.width()<2 || source.height()<2) {error="录制范围太小，请重新框选。";return false;}
     if(!folder.isValid()) {error="无法创建临时视频目录。";return false;}
     crop=source;
     output=crop.size();
-    int limit=gif?960:1920;
+    const bool gif=type==Format::Gif;
+    const bool webp=type==Format::WebP;
+    int limit=(gif||webp)?960:1920;
     if(qMax(output.width(),output.height())>limit) output.scale(limit,limit,Qt::KeepAspectRatio);
     output=output.expandedTo(QSize(2,2));
     fps=gif?12:20;
-    extension=gif?"gif":"mp4";
+    extension=gif?"gif":webp?"webp":"mp4";
     file=folder.filePath("clip."+extension);
     QStringList args={"-hide_banner","-loglevel","error","-nostdin","-f","rawvideo","-pixel_format","bgr0",
         "-video_size",QString("%1x%2").arg(output.width()).arg(output.height()),
@@ -58,6 +60,11 @@ bool VideoEncoder::start(QRect source,bool gif,QString &error) {
         args<< "-filter_threads"<<"2"<<"-vf"
             <<"split[a][b];[a]palettegen=stats_mode=single:max_colors=192[p];[b][p]paletteuse=new=1:dither=bayer:bayer_scale=3"
             <<"-c:v"<<"gif"<<"-loop"<<"0";
+    } else if(webp) {
+        // Use the frame encoder and streaming WebP muxer, without retaining
+        // the full animation in the encoder's optimisation buffer.
+        args<<"-c:v"<<"libwebp"<<"-compression_level"<<"2"<<"-quality"<<"84"
+            <<"-pix_fmt"<<"yuv420p"<<"-loop"<<"0"<<"-f"<<"webp";
     } else {
         args<<"-vf"<<"pad=ceil(iw/2)*2:ceil(ih/2)*2"<<"-c:v"<<"libx264"<<"-preset"<<"veryfast"
             <<"-threads"<<"4"<<"-crf"<<"19"<<"-pix_fmt"<<"yuv420p"<<"-movflags"<<"+faststart";
@@ -67,7 +74,11 @@ bool VideoEncoder::start(QRect source,bool gif,QString &error) {
     return true;
 }
 bool VideoEncoder::writable() const {
-    return !finished && !stopped && encoder.bytesToWrite()<qint64(output.width())*output.height()*8;
+    // Keep enough room for a short encoder start-up stall. Two frames alone
+    // can stall the recorder before FFmpeg reads its first packet on slow CPUs.
+    const auto bytes=qint64(output.width())*output.height()*4;
+    const auto budget=qMax(2*bytes,qMin(qint64(24*1024*1024),bytes*fps));
+    return !finished && !stopped && encoder.bytesToWrite()+bytes<=budget;
 }
 bool VideoEncoder::push(const QImage &frame,QString &error) {
     if(finished || stopped || !frame.rect().contains(crop)) {error="共享画面的大小已变化。";return false;}

@@ -10,6 +10,7 @@
 #include <QPointer>
 #include "profile.h"
 #include <QJsonDocument>
+#include <QImageReader>
 #include <QClipboard>
 #include <QFontDatabase>
 #include <QPlainTextEdit>
@@ -645,7 +646,7 @@ private slots:
         QVERIFY(pix.pixelColor(pix.rect().center()).alpha()<255);
         QSignalSpy spy(&pin,&PinWindow::action);
         QTest::keyClick(&pin,Qt::Key_C,Qt::ControlModifier);QCOMPARE(spy.count(),1);
-        QTest::keyClick(&pin,Qt::Key_R);QVERIFY(pin.height()>pin.width());
+        QTest::keyClick(&pin,Qt::Key_1);QVERIFY(pin.height()>pin.width());
     }
     void historyAndExport() {
         QSettings prefs;
@@ -764,6 +765,7 @@ private slots:
         QTest::addColumn<QString>("ext");
         QTest::newRow("silent-mp4")<<0<<QString("mp4");
         QTest::newRow("silent-gif")<<1<<QString("gif");
+        QTest::newRow("silent-webp")<<2<<QString("webp");
     }
     void shortClips() {
         QFETCH(int,format);
@@ -823,6 +825,22 @@ private slots:
         QVERIFY2(dialog.saveTo(path,error),qPrintable(error));
         QVERIFY(QFileInfo(path).size()>100);
         QCOMPARE(afterStop,n);
+        if (format==2) {
+            // ffprobe does not report animation frames on several FFmpeg
+            // versions. Decode the saved WebP independently through Qt.
+            QImageReader reader(path,"webp");
+            QVERIFY2(reader.canRead(),qPrintable(reader.errorString()));
+            QVERIFY(reader.supportsAnimation());
+            QVERIFY(reader.imageCount()>=14);
+            auto first=reader.read();
+            QCOMPARE(first.size(),QSize(576,345));
+            const auto second=reader.read();
+            QCOMPARE(second.size(),first.size());
+            QVERIFY(first!=second);
+            QCOMPARE(reader.nextImageDelay(),50);
+            QCOMPARE(reader.loopCount(),-1);
+            return;
+        }
         QProcess probe;
         probe.start("ffprobe",{"-v","error","-show_entries","stream=codec_name,codec_type,width,height,nb_frames,duration",
             "-of","json",path});

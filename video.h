@@ -9,7 +9,8 @@ class VideoEncoder final: public QObject {
 public:
     explicit VideoEncoder(QObject *parent);
     ~VideoEncoder() override;
-    bool start(QRect source,bool gif,QString &error);
+    enum class Format { Mp4, Gif, WebP };
+    bool start(QRect source,Format type,QString &error);
     bool push(const QImage &frame,QString &error);
     void finalize();
     void discard();

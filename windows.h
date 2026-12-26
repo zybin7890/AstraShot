@@ -5,16 +5,34 @@
 #include <QSpinBox>
 #include <QScrollArea>
 #include <functional>
+#include <QPointer>
 class ScrollPage;
 class QStackedLayout;
 class QProcess;
+
+struct PinView {
+    QPoint position;
+    qreal zoom=1,alpha=1,detail=1;
+    QPointF focus;
+    QSize tile;
+    bool thumbnail=false,text=false,top=true;
+};
 
 class PinWindow final : public QWidget {
     Q_OBJECT
 public:
     explicit PinWindow(QImage frame,PinWords words={});
-    qreal zoomLevel() const {return zoom;}
-    bool isLocked() const {return locked;}
+    qreal zoomLevel() const {return thumbnail?detail:zoom;}
+    bool isLocked() const {return locked || groupLocked;}
+    bool isThumbnail() const {return thumbnail;}
+    bool passesInput() const {return passing;}
+    int groupId() const {return group;}
+    QColor groupColor() const {return border;}
+    void assignGroup(int id,const QString &name,QColor color,bool freeze);
+    void stopPassing();
+    PinView view() const;
+    void restoreView(const PinView &view);
+    QIcon previewIcon() const;
     QString selectedText() const;
     PinWords textPositions() const {return words;}
     QString caption() const {return title;}
@@ -25,6 +43,9 @@ signals:
     void closing(QImage image);
     void cycle(int direction);
     void isolate();
+    void groups();
+    void restore();
+    void statusChanged();
 protected:
     void paintEvent(QPaintEvent *) override;
     void closeEvent(QCloseEvent *) override;
@@ -41,7 +62,21 @@ protected:
 private:
     QImage image;
     qreal zoom=1,alpha=1;
-    bool locked=false,moving=false;
+    bool locked=false,moving=false,groupLocked=false;
+    int group=0;
+    QColor border="#00877d";
+    QString groupName="默认分组";
+    bool thumbnail=false,framing=false,panning=false,passing=false;
+    QPointF focus,dragStart,dragEnd,panStart;
+    QSize tile;
+    qreal detail=1,passAlpha=.5;
+    QPointer<QDialog> recovery;
+    void refreshSize();
+    void clampFocus();
+    void toggleThumbnail(QPointF center={});
+    void beginPassing();
+    void updateLock();
+    QRectF contentRect() const;
     QPoint offset;
     QWidget *tools;
     QPushButton *lock,*identify;
@@ -61,7 +96,7 @@ private:
     void setZoom(double v);
     void setAlpha(double v);
     void toggle();
-    void rotate();
+    void rotate(int angle=90);
     void menu(QPoint pos);
 };
 

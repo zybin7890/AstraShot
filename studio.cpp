@@ -86,6 +86,11 @@ Studio::Studio(bool withTray) {
     record->setFixedHeight(34);
     record->setStyleSheet("padding:4px 11px;");
     header->addWidget(record);
+    groupButton=button("贴图分组",Palette,"",[this]{groupManager();});
+    groupButton->setFixedHeight(34);
+    groupButton->setStyleSheet("padding:4px 10px;");
+    header->addWidget(groupButton);
+    updateGroup();
     auto delay=actionButton(Timer,"延时截图",[this]{startCapture(QSettings().value("delay",3).toInt());});
     header->addWidget(delay);
     header->addWidget(actionButton(Settings,"偏好设置",[this]{settings();}));
@@ -141,7 +146,7 @@ Studio::Studio(bool withTray) {
         auto shortcut=new QShortcut(QKeySequence(keys),this);
         shortcut->setContext(Qt::ApplicationShortcut);
         connect(shortcut,&QShortcut::activated,this,[this,execute] {
-            if(isActiveWindow() || qobject_cast<PinWindow*>(qApp->activeWindow()))execute();
+            if(isActiveWindow() || (groupPanel && groupPanel->isActiveWindow()) || qobject_cast<PinWindow*>(qApp->activeWindow()))execute();
         });
     };
     pinAction("Ctrl+3",[this]{restorePin();});
@@ -188,18 +193,20 @@ void Studio::rebuildMenu() {
     if(showAction("Screenshot and copy"))
         menu->addAction(glyph(Copy),"截图并复制",[this]{startCapture(0,nullptr,true);});
     if(showAction("Pin",true)) menu->addAction(glyph(Pin),"剪贴板贴图",[this]{clipboardPin();});
+    groupMenu(menu);
     if(showAction("Restore last closed",true)) {
-        auto restore=menu->addAction(glyph(Undo),"恢复上次关闭的贴图",[this]{restorePin();});
-        connect(menu,&QMenu::aboutToShow,this,[this,restore]{restore->setEnabled(!lastPin.isNull());});
+        auto restore=menu->addAction(glyph(Undo),"恢复本组上次关闭的贴图",[this]{restorePin();});
+        connect(menu,&QMenu::aboutToShow,this,[this,restore]{restore->setEnabled(lastClosed()>=0);});
     }
-    auto toggle=menu->addAction(glyph(Eye),"显示所有贴图",[this]{togglePins();});
+    auto toggle=menu->addAction(glyph(Eye),"显示本组贴图",[this]{togglePins();});
     connect(menu,&QMenu::aboutToShow,this,[this,toggle]{
-        toggle->setVisible(!pins.isEmpty());
-        toggle->setText(std::any_of(pins.cbegin(),pins.cend(),[](auto w){return w && !w->isVisible();})?
-                        "显示所有贴图":"隐藏所有贴图");
+        const auto active=currentPins();
+        toggle->setVisible(!active.isEmpty());
+        toggle->setText(std::any_of(active.cbegin(),active.cend(),[](auto w){return !w->isVisible();})?
+                        "显示本组贴图":"隐藏本组贴图");
     });
     if(showAction("Close all pin window",true))
-        menu->addAction(glyph(Close),"关闭未锁定的贴图",[this]{closeUnlocked();});
+        menu->addAction(glyph(Close),"关闭本组未锁定的贴图",[this]{closeUnlocked();});
     menu->addAction(glyph(Join),"拼接长图",[this]{startLong();});
     auto stopScroll=menu->addAction(glyph(Stop),"停止自动拼接",[this]{
         if(longWindow) {longWindow->finishScroll();longWindow->showNormal();longWindow->raise();}
@@ -373,44 +380,61 @@ bool Studio::output(QWidget *parent,Output action,QImage frame) {
 }
 
 void Studio::restorePin() {
-    if(lastPin.isNull())return;
-    pin(std::exchange(lastPin,{}),std::exchange(lastWords,{}),std::exchange(lastTitle,{}));
+    const auto index=lastClosed();
+    if(index<0)return;
+    auto item=recentlyClosed.takeAt(index);
+    auto restored=pin(item.image,std::move(item.words),item.title);
+    if(restored)restored->restoreView(item.view);
 }
 void Studio::togglePins() {
-    if(pins.isEmpty())return;
-    bool reveal=std::any_of(pins.cbegin(),pins.cend(),[](auto w){return w && !w->isVisible();});
+    const auto active=currentPins();
+    if(active.isEmpty())return;
+    const bool reveal=std::any_of(active.cbegin(),active.cend(),[](auto w){return !w->isVisible();});
     if(!reveal && !tray && !isVisible())showHome();
-    for(const auto &w:std::as_const(pins))if(w)w->setVisible(reveal);
+    for(auto w:active){w->stopPassing();w->setVisible(reveal);}
+    emit groupsChanged();
 }
 void Studio::closeUnlocked() {
-    const auto snapshot=pins;
-    for(auto w:snapshot)if(w && !w->isLocked())w->close();
+    const auto snapshot=currentPins();
+    for(auto w:snapshot)if(!w->isLocked())w->close();
 }
-void Studio::pin(QImage image,PinWords words,QString caption) {
-    if(image.isNull())return;
+PinWindow *Studio::pin(QImage image,PinWords words,QString caption) {
+    if(image.isNull())return nullptr;
     auto w=new PinWindow(image,std::move(words));
     if(!caption.isEmpty())w->setCaption(caption);
+    const auto &g=groups[group];
+    w->assignGroup(group,g.name,g.color,g.locked);
     pins.append(w);
     connect(w,&PinWindow::closing,this,[this,w](const QImage &frame){
-        lastPin=frame;lastWords=w->textPositions();lastTitle=w->caption();
-        pins.removeAll(w);
+        recentlyClosed.append({w->groupId(),frame,w->textPositions(),w->caption(),w->view()});
+        qint64 bytes=0;
+        for(const auto &item:std::as_const(recentlyClosed))bytes+=item.image.sizeInBytes();
+        while(recentlyClosed.size()>1 && (recentlyClosed.size()>24 || bytes>128LL*1024*1024))
+            bytes-=recentlyClosed.takeFirst().image.sizeInBytes();
+        pins.removeAll(w);emit groupsChanged();
     });
+    connect(w,&PinWindow::groups,this,[this,w]{groupManager(w);});
+    connect(w,&PinWindow::restore,this,&Studio::restorePin);
+    connect(w,&PinWindow::statusChanged,this,&Studio::groupsChanged);
     connect(w,&PinWindow::cycle,this,[this,w](int direction){
-        auto index=pins.indexOf(w);
+        const auto active=currentPins();
+        auto index=active.indexOf(w);
         if(index<0)return;
-        for(qsizetype step=1;step<pins.size();++step) {
-            auto next=pins.at((index+direction*step+pins.size())%pins.size());
-            if(next && next->isVisible()) {next->raise();next->activateWindow();break;}
+        for(qsizetype step=1;step<active.size();++step) {
+            auto next=active.at((index+direction*step+active.size())%active.size());
+            if(next->isVisible() && !next->passesInput()) {next->raise();next->activateWindow();break;}
         }
     });
     connect(w,&PinWindow::isolate,this,[this,w]{
-        const bool othersVisible=std::any_of(pins.cbegin(),pins.cend(),[w](auto p){return p && p!=w && p->isVisible();});
-        for(auto p:std::as_const(pins))if(p && p!=w)p->setVisible(!othersVisible);
+        const auto active=currentPins();
+        const bool othersVisible=std::any_of(active.cbegin(),active.cend(),[w](auto p){return p!=w && p->isVisible();});
+        for(auto p:active)if(p!=w) {p->stopPassing();p->setVisible(!othersVisible);}
+        emit groupsChanged();
     });
     connect(w,&QObject::destroyed,this,[this]{if(!tray && !active && !busy) show();});
     connect(w,&PinWindow::action,this,[this,w](Output action,QImage frame){output(w,action,frame);});
     connect(w,&PinWindow::edit,this,[this](QImage frame){editor(frame,true);});
-    w->show();
+    w->show();emit groupsChanged();return w;
 }
 void Studio::clipboardPin() {
     if(pasteWindow) {pasteWindow->raise();pasteWindow->activateWindow();return;}
