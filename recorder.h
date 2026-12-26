@@ -41,6 +41,7 @@ public:
     enum class Source {Silent,System,Microphone};
     virtual ~RecordingAudio()=default;
     virtual bool start(Source source,QString &error)=0;
+    virtual bool awaitingSamples() const {return false;}
     virtual QByteArray read(qint64 segmentNs,QString &error)=0;
     virtual void stop()=0;
 };
@@ -61,7 +62,7 @@ signals:
     void statusChanged(QString text);
     void fileReady();
 private:
-    enum Stage { Idle,Waiting,Preview,Countdown,Recording,Paused,Finishing,Ready,Saved };
+    enum Stage { Idle,Waiting,Preview,Countdown,Connecting,Recording,Paused,Finishing,Ready,Saved };
     Stage stage=Idle;
     RegionPreview *preview;
     QLabel *heading,*badge,*detail,*sizeText,*explanation;
@@ -73,6 +74,7 @@ private:
     QTimer soundTimer;
     bool listening=false;
     bool startInput(QString &error);
+    void startSegment();
     void stopInput();
     void pollInput();
     QString soundLabel() const;

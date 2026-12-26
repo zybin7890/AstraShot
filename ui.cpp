@@ -41,6 +41,14 @@ QIcon glyph(Icon icon,QColor c) {
     case Oval:p.drawEllipse(QRectF(3,5,18,14));break;
     case Line:p.drawLine(5,19,19,5);break;
     case Arrow:stroke({{4,20},{19,5},{8,5}});p.drawLine(19,5,19,16);break;
+    case Exchange:
+        stroke({{4,8},{20,8},{16,4}});stroke({{20,16},{4,16},{8,20}});break;
+    case Translate: {
+        p.drawLine(2,6,14,6);p.drawLine(8,3,8,6);
+        QPainterPath s;s.moveTo(12,6);s.quadTo(10,13,3,16);
+        s.moveTo(5,9);s.quadTo(7,13,11,14);p.drawPath(s);
+        stroke({{12,21},{17,10},{22,21}});p.drawLine(14,17,20,17);break;
+    }
     case Index:circle(12,12,9);stroke({{10,10},{12,8},{12,16}});break;
     case Pen:stroke({{3,21},{8,20},{21,7},{17,3},{4,16},{3,21}});p.drawLine(14,6,18,10);break;
     case Highlight:stroke({{7,17},{5,14},{16,3},{21,8},{10,19},{7,17},{4,19}});

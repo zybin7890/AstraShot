@@ -72,10 +72,11 @@ Maintainer: AstraShot contributors
 Installed-Size: $size
 Depends: $deps, qt6-qpa-plugins, qt6-wayland, xdg-desktop-portal, xdg-desktop-portal-kde, dbus-session-bus, ffmpeg, gstreamer1.0-pipewire, gstreamer1.0-plugins-base
 Recommends: tesseract-ocr, tesseract-ocr-chi-sim, tesseract-ocr-eng, fonts-noto-cjk, qt6-image-formats-plugins
+Suggests: pipewire-pulse | pulseaudio, translatelocally, astrashot-lang-en-zh
 Description: Capture and annotate screenshots on KDE Plasma
  Capture via the Wayland desktop portal or X11, annotate and pin images,
  stitch scrolling content, recognize text and tables offline, export
- DOCX and XLSX, and capture silent MP4, GIF or WebP recordings.
+ DOCX and XLSX, and record GIF, WebP or MP4 with optional MP4 audio.
 EOF
 (cd "$pkg" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 deb="${name}_${version}_${arch}.deb"

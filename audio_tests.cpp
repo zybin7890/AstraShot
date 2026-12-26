@@ -23,17 +23,19 @@ class Signal final:public RecordingAudio {
     quint32 random=0x713962af;
 public:
     Source selected=Source::Silent;
-    bool active=false,failStart=false,failRead=false;
+    bool active=false,failStart=false,failRead=false,hold=false;
     int starts=0,stops=0,reads=0,invalid=0;
     bool start(Source s,QString &error) override {
         if(active || s==Source::Silent)++invalid;
         if(failStart){error="合成输入不可用";return false;}
         selected=s;active=true;samples=0;++starts;return true;
     }
+    bool awaitingSamples() const override {return hold;}
     QByteArray read(qint64 ns,QString &error) override {
         if(!active)++invalid;
         if(failRead){error="合成输入已断开";return {};}
         ++reads;
+        if(hold)return {};
         const auto end=ns*48000/1000000000LL;
         QByteArray data((end-samples)*4,'\0');
         const int side=(selected==Source::System?0:1)^(starts==2);
@@ -88,6 +90,43 @@ private slots:
         Recorder panel({},{},[]{return picture();});
         auto source=panel.findChild<QComboBox*>("videoAudio");
         QVERIFY(source && !source->isEnabled());QCOMPARE(source->currentIndex(),0);
+    }
+    void waitForDevice() {
+        auto fake=std::make_unique<Signal>();
+        auto *probe=fake.get();
+        probe->hold=true;
+        int frames=0;
+        Recorder panel({},{},[&]{++frames;return picture();},std::move(fake));
+        panel.setAttribute(Qt::WA_DeleteOnClose,false);panel.show();
+        auto *source=panel.findChild<QComboBox*>("videoAudio");
+        auto *delay=panel.findChild<QComboBox*>("videoDelay");
+        auto *start=buttonNamed(panel,"选择画面");
+        QVERIFY(source && delay && start);
+        source->setCurrentIndex(1);delay->setCurrentIndex(delay->findData(0));
+        start->click();
+        const int preview=frames;
+        start->click();
+        QTRY_VERIFY(probe->reads>1);
+        QVERIFY(!panel.isRecording());
+        QCOMPARE(frames,preview);
+        probe->hold=false;
+        QTRY_VERIFY(panel.isRecording() && frames>preview);
+        auto *pause=buttonNamed(panel,"暂停");QVERIFY(pause);
+        pause->click();
+        QVERIFY(!probe->active);
+        const auto atPause=frames;
+        const auto reads=probe->reads;
+        probe->hold=true;
+        pause->click();
+        QTRY_VERIFY(probe->reads>reads+1);
+        QVERIFY(probe->active);
+        QCOMPARE(frames,atPause);
+        QSignalSpy ready(&panel,&Recorder::fileReady);
+        panel.stop();
+        QVERIFY(!probe->active);
+        QTRY_COMPARE_WITH_TIMEOUT(ready.count(),1,12000);
+        QCOMPARE(probe->stops,2);QCOMPARE(probe->invalid,0);
+        QCOMPARE(frames,atPause);
     }
     void explicitChoice_data() {
         QTest::addColumn<int>("choice");

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "recognition.h"
+#include "translate.h"
 #include "windows.h"
 #include "ui.h"
 #include <QApplication>
@@ -99,6 +100,83 @@ private slots:
         QVERIFY(saveExcel(file,wide,error));
         QVERIFY(read(file).contains("AC1"));
     }
+    void translationUnavailable() {
+        QWidget host;
+        const auto path=qgetenv("PATH");
+        QTemporaryDir blank;
+        QVERIFY(blank.isValid());
+        qputenv("PATH",blank.path().toUtf8());
+        translateText("Keep the original",&host);
+        qputenv("PATH",path);
+        auto *d=host.findChild<QDialog*>("translation");
+        QVERIFY(d);
+        QCoreApplication::processEvents();
+        auto *source=d->findChild<QPlainTextEdit*>("translateSource");
+        auto *target=d->findChild<QPlainTextEdit*>("translateOutput");
+        auto *copy=d->findChild<QPushButton*>("copyTranslation");
+        QVERIFY(source && target && copy);
+        QCOMPARE(source->toPlainText(),QString("Keep the original"));
+        QVERIFY(target->isReadOnly());
+        QVERIFY(!copy->isEnabled());
+        bool warning=false;
+        for (auto *l:d->findChildren<QLabel*>()) warning |= l->text().contains("translateLocally");
+        QVERIFY(warning);
+        d->close();
+    }
+    void translation() {
+        if (!qEnvironmentVariableIsSet("ASTRASHOT_TRANSLATION_TEST"))
+            QSKIP("requires the English and Chinese model package");
+        if (qApp->platformName()!="offscreen" && qEnvironmentVariable("USER")!="astratest")
+            QSKIP("clipboard test requires the isolated desktop");
+        theme();
+        QWidget host;
+        translateText("The file has been saved.\nGood morning!",&host);
+        auto *d=host.findChild<QDialog*>("translation");
+        QVERIFY(d);
+        auto *source=d->findChild<QPlainTextEdit*>("translateSource");
+        auto *target=d->findChild<QPlainTextEdit*>("translateOutput");
+        auto *copy=d->findChild<QPushButton*>("copyTranslation");
+        auto *pair=d->findChild<QPushButton*>("languagePair");
+        auto *go=d->findChild<QPushButton*>("primary");
+        QVERIFY(source && target && copy && pair && go);
+        auto shot=[d](const QString &name) {
+            auto root=qEnvironmentVariable("ASTRASHOT_OCR_SHOTS");
+            if (!root.isEmpty()) QVERIFY(d->grab().save(QDir(root).filePath(name+".png")));
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(!target->toPlainText().isEmpty(),60000);
+        QVERIFY2(target->toPlainText().contains("文件已保存"),qPrintable(target->toPlainText()));
+        QVERIFY(target->toPlainText().contains("早上好"));
+        QVERIFY(pair->text().startsWith("英语"));
+        shot("translation");
+        QTest::mouseClick(copy,Qt::LeftButton);
+        QCOMPARE(qApp->clipboard()->text(),target->toPlainText());
+        const auto last=target->toPlainText();
+        QPushButton *swap=nullptr;
+        for (auto *b:d->findChildren<QPushButton*>())
+            if (b->accessibleName()=="交换语言") swap=b;
+        QVERIFY(swap && swap->isEnabled());
+        QTest::mouseClick(swap,Qt::LeftButton);
+        QVERIFY(pair->text().startsWith("简体中文"));
+        QCOMPARE(source->toPlainText(),last);
+        QVERIFY(target->toPlainText().isEmpty() && !copy->isEnabled());
+        source->setPlainText("你好，世界！");
+        QTest::mouseClick(go,Qt::LeftButton);
+        QVERIFY(source->isReadOnly());
+        QTest::mouseClick(go,Qt::LeftButton);
+        QVERIFY(!source->isReadOnly());
+        QVERIFY(target->toPlainText().isEmpty());
+        source->setFocus();
+        QTRY_VERIFY(source->hasFocus());
+        QTest::keyClick(source,Qt::Key_Return,Qt::ControlModifier);
+        QTRY_VERIFY_WITH_TIMEOUT(!target->toPlainText().isEmpty(),60000);
+        QCOMPARE(target->toPlainText(),QString("Hello, world!"));
+        d->resize(510,380);
+        QCoreApplication::processEvents();
+        shot("translateSmall");
+        source->appendPlainText("more");
+        QVERIFY(target->toPlainText().isEmpty() && !copy->isEnabled());
+        d->close();
+    }
     void localTable() {
         if (QStandardPaths::findExecutable("tesseract").isEmpty()) QSKIP("requires local Tesseract");
         if (qApp->platformName()!="offscreen" && qEnvironmentVariable("USER")!="astratest")
@@ -196,6 +274,18 @@ private slots:
         save(review->grab().toImage(),"narrow");
         QVERIFY(select("文字"));
         QVERIFY(edit->toPlainText().endsWith("校对完成"));
+        auto cursor=edit->textCursor();
+        cursor.movePosition(QTextCursor::End);
+        cursor.movePosition(QTextCursor::Left,QTextCursor::KeepAnchor,4);
+        edit->setTextCursor(cursor);
+        QVERIFY(select("翻译"));
+        auto *dialog=review->findChild<QDialog*>("translation");
+        QVERIFY(dialog);
+        auto *input=dialog->findChild<QPlainTextEdit*>("translateSource");
+        QVERIFY(input);
+        QCOMPARE(input->toPlainText(),QString("校对完成"));
+        dialog->close();
+        QCoreApplication::processEvents();
         review->close();
     }
 };

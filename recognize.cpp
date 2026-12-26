@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
 #include "windows.h"
 #include "recognition.h"
+#include "translate.h"
 #include "ui.h"
 #include <QApplication>
 #include <QButtonGroup>
@@ -105,6 +106,7 @@ class Review final : public QDialog {
     QPushButton *copy;
     QPushButton *save;
     QPushButton *tables;
+    QPushButton *translate;
     QString language=QSettings().value("language","chi_sim+eng").toString();
     bool loaded=false;
 
@@ -118,6 +120,7 @@ class Review final : public QDialog {
         bool ready=loaded && (table ? grid->rowCount()>0 : !document->document()->isEmpty());
         copy->setEnabled(ready);
         save->setEnabled(ready);
+        translate->setEnabled(ready);
         if (loaded) notice->setText(table ? "双击编辑单元格。文字和表格可分别校对。" :
                                              "可在下方校对文字，或选中一段复制。");
     }
@@ -137,11 +140,14 @@ class Review final : public QDialog {
         }
         return result;
     }
-    void copyResult(bool selection) {
-        if (!loaded) return;
+    QString resultText(bool selection) const {
+        if (!loaded) return {};
         const auto cursor=document->textCursor();
-        const QString text=tableMode() ? recognition::tabbed(cells(selection)) :
+        return tableMode() ? recognition::tabbed(cells(selection)) :
             cursor.hasSelection() ? cursor.selection().toPlainText() : document->toPlainText();
+    }
+    void copyResult(bool selection) {
+        const auto text=resultText(selection);
         if (text.isEmpty()) return;
         qApp->clipboard()->setText(text);
         notice->setText("已复制到剪贴板");
@@ -355,10 +361,15 @@ public:
         splitter->addWidget(pages);
         original->hide();
         box->addWidget(splitter,1);
-        count->setMinimumWidth(110);
         auto *bottom=new QHBoxLayout;
         bottom->addWidget(count);bottom->addStretch();
         bottom->addWidget(button("关闭",Close,"",[this]{close();}));
+        translate=button("翻译",Translate,"",[this]{translateText(resultText(true),this);});
+        translate->setObjectName("translate");
+        translate->setToolTip("翻译选中内容或全文   Ctrl+Q");
+        bottom->addWidget(translate);
+        auto *translateKey=new QShortcut(QKeySequence(Qt::CTRL|Qt::Key_Q),this);
+        connect(translateKey,&QShortcut::activated,translate,&QPushButton::click);
         save=button("导出 Word",Save,"",[this]{exportResult();});
         copy=button("复制文字",Copy,"primary",[this]{copyResult(false);});
         copy->setMinimumWidth(118);

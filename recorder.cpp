@@ -92,6 +92,7 @@ public:
         }
         return true;
     }
+    bool awaitingSamples() const override {return lastPacket==0;}
     QByteArray read(qint64 segmentNs,QString &error) override {
         QByteArray result;
         for(int i=0;i<24;++i) {
@@ -125,7 +126,7 @@ public:
                 if(pa_stream_drop(stream)<0){failure="声音流已中断。";break;}
             }
         }
-        if(!result.isEmpty())lastPacket=segmentNs;
+        if(!result.isEmpty())lastPacket=qMax<qint64>(1,segmentNs);
         if(segmentNs-lastPacket>4000000000LL && failure.isEmpty())failure="未收到声音数据，请检查默认设备和权限。";
         error=failure;
         return result;
@@ -397,24 +398,25 @@ void Recorder::updateInfo() {
                                        "按原比例输出，小画面不放大。暂停时间不计入录制上限。"):
         "动图使用固定帧率和尺寸上限。需要录制更长时间时，请选 MP4。");
 }
-bool Recorder::isRecording() const {return stage==Recording || stage==Paused;}
+bool Recorder::isRecording() const {return stage==Recording || stage==Paused || (stage==Connecting && elapsed>0);}
 void Recorder::setStage(Stage s) {
     stage=s;
-    const bool compact=isRecording() || s==Countdown || s==Finishing;
+    const bool active=s==Recording || s==Paused;
+    const bool compact=active || s==Connecting || s==Countdown || s==Finishing;
     intro->setVisible(s==Idle);
     preview->setVisible(s==Preview);
     options->setVisible(s==Idle || s==Preview);
-    sizeText->setVisible(s==Preview || isRecording());
-    progress->setVisible(isRecording());
-    pauseKey->setEnabled(isRecording());
+    sizeText->setVisible(s==Preview || active);
+    progress->setVisible(active);
+    pauseKey->setEnabled(active);
     cancel->setVisible(s!=Finishing);
     all->setVisible(s==Preview);
     detail->setText(warning);detail->setVisible(!warning.isEmpty());
-    secondary->setVisible(s==Preview || isRecording() || s==Saved);
+    secondary->setVisible(s==Preview || active || s==Saved);
     secondary->setIcon(glyph(s==Paused?Resume:s==Recording?Pause:s==Preview?Rotate:Record));
     secondary->setText(s==Paused?"继续":s==Recording?"暂停":s==Preview?"重新选择":"再录一段");
     cancel->setText(s==Ready?"丢弃":s==Saved?"关闭":"取消");
-    primary->setVisible(s!=Waiting && s!=Finishing && s!=Countdown);
+    primary->setVisible(s!=Waiting && s!=Finishing && s!=Countdown && (s!=Connecting || elapsed>0));
     heading->setText("录屏");
     badge->setStyleSheet({});
     auto accept=[&](QString title,Icon shape) {
@@ -435,6 +437,10 @@ void Recorder::setStage(Stage s) {
     case Countdown:
         heading->setText("准备录制");badge->setText(QString::number(delay->currentData().toInt())+" 秒");
         explanation->setText(soundLabel()+"   ·   倒计时结束后开始录制。");break;
+    case Connecting:
+        heading->setText("正在连接");badge->setText(soundLabel());
+        explanation->setText("声音就绪后开始计时。");
+        accept("停止录制",Stop);break;
     case Recording:case Paused:
         heading->setText(s==Paused?"已暂停":"正在录制");
         badge->setText(duration(elapsed/1000000,s==Paused)+" / "+duration(limit/1000000));
@@ -463,7 +469,7 @@ void Recorder::setStage(Stage s) {
     }
     setWindowTitle(heading->text()+"   "+badge->text()+" · AstraShot");
     emit statusChanged(heading->text()+"  "+badge->text()+
-                       (isRecording() && selected!=Source::Silent?"  "+soundLabel():QString()));
+                       (active && selected!=Source::Silent?"  "+soundLabel():QString()));
     layout()->activate();
     const int width=s==Preview?620:compact?416:488;
     const int height=layout()->hasHeightForWidth()?layout()->totalHeightForWidth(width):layout()->sizeHint().height();
@@ -563,6 +569,16 @@ void Recorder::begin() {
     elapsed=0;
     limit=second*length->currentData().toInt();
     if(selected!=Source::Silent && (!video->enableAudio(error) || !startInput(error)))return reset(error);
+    startSegment();
+}
+void Recorder::startSegment() {
+    if(listening && input->awaitingSamples()) {
+        setStage(Connecting);
+        clock.start();
+        soundTimer.start(4);
+        return;
+    }
+    if(listening)soundTimer.start(15);
     setStage(Recording);
     clock.start();
     process();
@@ -580,7 +596,6 @@ bool Recorder::startInput(QString &error) {
     if(!input){error="当前会话不支持录音。";return false;}
     if(!input->start(selected,error)){input->stop();return false;}
     listening=true;
-    soundTimer.start();
     return true;
 }
 void Recorder::stopInput() {
@@ -591,8 +606,20 @@ void Recorder::stopInput() {
     }
 }
 void Recorder::pollInput() {
-    if(!listening || stage!=Recording || !video)return;
+    if(!listening || !video || (stage!=Recording && stage!=Connecting))return;
     const qint64 segment=clock.nsecsElapsed();
+    if(stage==Connecting) {
+        // Wait for the first packet without putting the connection delay into the recording.
+        QString error;
+        input->read(segment,error);
+        if(!error.isEmpty()) {
+            if(!video->count())return reset(error);
+            warning=error;
+            return stop();
+        }
+        if(!input->awaitingSamples())startSegment();
+        return;
+    }
     if(elapsed+segment>=limit)return stop();
     QString error;
     const auto data=input->read(segment,error);
@@ -645,7 +672,13 @@ void Recorder::process() {
 }
 void Recorder::freeze() {
     timer.stop();
-    elapsed=qMin(limit,elapsed+clock.nsecsElapsed());
+    const auto segment=qMin(limit-elapsed,clock.nsecsElapsed());
+    elapsed+=segment;
+    if(listening && warning.isEmpty()) {
+        QString error;
+        const auto tail=input->read(segment,error);
+        if(!error.isEmpty() || !video->appendAudio(tail,elapsed,error))warning=error;
+    }
     stopInput();
     if(selected!=Source::Silent) {
         QString error;
@@ -667,13 +700,13 @@ void Recorder::pause() {
     } else if(stage==Paused) {
         QString error;
         if(!startInput(error)){warning=error;return stop();}
-        setStage(Recording);
-        clock.start();process();
+        startSegment();
     }
 }
 void Recorder::stop() {
     if(!isRecording())return;
     if(stage==Recording)freeze();
+    if(stage==Connecting)stopInput();
     sound->setCurrentIndex(0);
     releaseSource();
     if(warning.isEmpty() && video->repeats()>=video->rate() && video->repeats()*10>video->count())

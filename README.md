@@ -4,14 +4,14 @@
 
 ## 在 KDE Plasma 安装
 
-Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.5.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.6.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
 
 ## 从源码构建
 
 下面的步骤构建并暂存程序。如果需要生成安装包，额外安装 `dpkg-dev desktop-file-utils`，从源码根目录运行 `bash packaging/debian.sh`。脚本将执行离屏测试并验证安装包。生成的 DEB 和 SHA-256 文件位于 `dist`。
 
 ```sh
-sudo apt install build-essential cmake ninja-build qt6-base-dev pkg-config libgstreamer-plugins-base1.0-dev
+sudo apt install build-essential cmake ninja-build qt6-base-dev pkg-config libgstreamer-plugins-base1.0-dev libpulse-dev
 sudo apt install ffmpeg qt6-image-formats-plugins gstreamer1.0-plugins-base gstreamer1.0-pipewire
 sudo apt install qt6-wayland xdg-desktop-portal xdg-desktop-portal-kde \
     tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-cjk
@@ -57,8 +57,9 @@ Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，�
 
 从主窗口、系统托盘、应用菜单或截图选区的 G 键进入短录屏。点击「选择画面」后，Wayland 由 [XDG ScreenCast Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) 让本人选择一个屏幕或窗口。程序只将该次授权的连接和视频节点交给 GStreamer，不保存下次免确认的授权令牌。关闭共享、取消或拒绝授权后不会自动切换到其他桌面来源。X11 复用 Qt 原生 QScreen，选用鼠标所在的屏幕。
 
-预览取第一帧作为静态底图。拖动框选录制区域，右键恢复全画面。从截图进入时，如果两次画面尺寸相同，录屏会沿用选区。确认范围、格式和倒计时后点击「开始录制」。只录画面，较小的选区不会被放大。
+预览取第一帧作为静态底图。拖动框选录制区域，右键恢复全画面。从截图进入时，如果两次画面尺寸相同，录屏会沿用选区。确认范围、格式和倒计时后点击「开始录制」。较小的选区不会被放大。
 
+- 每段录制默认无声。选 MP4 时可改成「系统声音」或「麦克风」，只录制所选的一路。系统声音来自默认输出的监听源，麦克风来自默认输入。请先在 Plasma 设置中确认设备。需要本机运行 PipeWire Pulse 或 PulseAudio。暂停、停止或取消时断开采音，恢复后重新连接。GIF 和 WebP 始终无声。
 - MP4 使用 H.264。可选 5、16、20、24、30 或 60 fps，最长边可选 960、1280、1920 或 2560 像素。时长上限可选 1、3、5、15 或 30 分钟。默认 20 fps、1920 像素、1 分钟。奇数边会在右侧或底部补齐到偶数。帧率是编码目标，画面实际更新速度还取决于共享源、处理器和磁盘。编码积压较多时会尽早停止并提示。
 - 循环 GIF 为 12 fps，动态 WebP 为 20 fps，最长边均为 960 像素，限时 1 分钟。
 - 可立即开始或倒计时 1、2、3、5、10 秒。共享整个屏幕时，控制窗口也可能出现在视频内，可在倒计时期间最小化或移出选区。
@@ -96,18 +97,30 @@ Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，�
 - 表格导出为 Excel 工作簿（.xlsx）。编号、日期和以等号开头的内容都以文本保存。文字和表格分别保留校对结果，切换视图不会把一边的修改覆盖到另一边。
 - 建议只框选一张表，包含完整边线。没有边框时按多行共同的空白分列。倾斜、合并单元格、跨行内容和复杂版式需人工核对。表格最多 4096 行、128 列，总计 12 万个单元格。Word 导出保留段落和制表符，不复原原文档的页面样式。
 
+### 翻译选中的文字
+
+在文字识别窗口校对原文，选中一段或框选多个单元格，点「翻译」或按 Ctrl+Q。未选择时使用全部文字或表格。已安装的中英模型会自动选择初始方向，其他可用模型在右上角切换。修改原文后按 Ctrl+Enter 重新翻译。点击双箭头可用刚才的译文反向翻译。关闭翻译窗口后，校对内容保持不变。
+
+此功能需另装 [translateLocally](https://github.com/XapaJIaMnu/translateLocally) 和相应的本地语言包。测试组合为 amd64 引擎 0.0.2（8e31cff）与 astrashot-lang-en-zh 2.0-1。将两份 DEB 放在同一目录，校验后执行以下命令。
+
+~~~bash
+sudo apt install ./translateLocally-v0.0.2+8e31cff-Ubuntu-20.04.x86-64.deb ./astrashot-lang-en-zh_2.0-1_all.deb
+~~~
+
+只有打开翻译窗口才会启动翻译引擎。程序通过标准输入传入文本，不把文字放进进程命令行或提交给在线服务。另行安装的引擎和 Mozilla 翻译模型沿用各自的许可。
+
 ### 长截图和历史
 
-从截图选区按 L，或在主窗口按 Ctrl+L 打开长截图。
+从截图选区按 L，或在主窗口按 Ctrl+L 打开长截图。截网页选「纵向」，截宽表格或时间线选「横向」。横向向右滚动，手动添加图片时应保持同高。
 
 **滚动自动拼接**  选择「滚动自动拼接」，Wayland 下在系统弹窗中选取一个窗口或屏幕，X11 下使用鼠标所在的屏幕。程序复用短录屏的画面来源，门户支持时隐藏指针，避免长图重复出现鼠标。先在静态预览中拖动框选正文，也可输入原图像素坐标和大小。若从截图开始，来源尺寸相同时会预填原选区。点击「开始拼接」才会采集长图首屏。
 
-- 默认自动最小化。先让首屏静止约一秒，再自行向下滚动，每次保留约三分之一正文，停留片刻。程序约每 125 毫秒检查一次选区，连续两帧稳定后才尝试拼接。选取单个应用窗口时也可取消最小化，在一旁查看末段预览。
+- 默认自动最小化。先让首屏静止约一秒，再自行向下或向右滚动，每次保留约三分之一正文，停留片刻。程序约每 125 毫秒检查一次选区，连续两帧稳定后才尝试拼接。选取单个应用窗口时也可取消最小化，在一旁查看末段预览。
 - 重新打开最小化的窗口会暂停拼接。暂停保留共享连接，继续后仍以最后成功拼接的一屏为基准。点击「停止并预览」、托盘「停止自动拼接」或在暂停时导出，即结束共享。关闭长图窗口会断开共享并丢弃未保存内容。
-- 匹配正文时保留首屏页眉和末屏页脚。重复帧和回滚不会增加高度。遇到重复列表、动态内容、水平位移或重叠不足时，先向上回滚一些再停住。需要时可暂停、撤销，或切回手动模式。自动和手动模式分别保留各自的结果。
-- 支持纵向滚动，选区至少为 24 × 48 像素。合并上限为 32,000 行和 9,000 万像素。自动模式保留最近最多 32 次撤销，按约 48 MiB 的历史帧预算动态减少，至少保留一次。要保留原始像素，请保存为 PNG。
+- 匹配正文时保留首屏和末屏的固定边栏。重复帧和回滚不会重复拼接。遇到重复列表、动态内容、偏移或重叠不足时，先往回滚一些再停住。需要时可暂停、撤销，或切回手动模式。自动和手动模式分别保留各自的结果。
+- 纵向选区至少 24 × 48 像素，横向至少 48 × 24 像素。沿滚动方向最多 32,000 像素，总计最多 9,000 万像素。自动模式保留最近最多 32 次撤销，按约 48 MiB 的历史帧预算动态减少，至少保留一次。要保留原始像素，请保存为 PNG。
 
-**手动拼接**  点击「截下一屏」后窗口隐藏 3 秒。在原应用向下滚动，保留部分上屏内容，Wayland 下再次授权相同来源。若前后整屏尺寸一致，新图自动沿用首屏选区。也可从文件按顺序添加同宽图片。程序分析末段的纵向重叠，预览接缝后可修改重叠像素或移除末段，再复制、保存或继续标注。
+**手动拼接**  点击「截下一屏」后窗口隐藏 3 秒。在原应用向下或向右滚动，保留部分上屏内容，Wayland 下再次授权相同来源。若前后整屏尺寸一致，新图自动沿用首屏选区。也可从文件按顺序添加纵向同宽或横向同高的图片。程序分析末段的重叠，预览接缝后可修改重叠像素或移除末段，再复制、保存或继续标注。
 
 默认在 Qt AppLocalDataLocation 的 history 子目录保留最近 20 张已复制、保存或贴出的结果，格式为 PNG。可逐条移除或清空。上限设为零会停止新增，已有记录可单独清空。历史操作不会删除另存的图片。截图门户自行创建的文件由桌面环境管理。
 
@@ -131,8 +144,10 @@ ctest --test-dir build --output-on-failure
 
 测试需要 Qt Test 和 offscreen 平台插件。`snapping` 用例模拟悬停、切层、单击、拖动和缩放，校验原图坐标，并记录识别和鼠标重绘耗时。测试图由程序自行绘制，设置和历史均使用独立临时目录。测试不调用桌面截图，预览输出到构建目录的 previews。滚动拼接测试用独立绘制的完整页面逐像素校验接缝和保存结果，包含固定栏、慢滚、重复内容、回滚、错位和暂停恢复。安装 Tesseract 和中英文语言包可一并验证实际 OCR。安装 ffmpeg 和 ffprobe 后，测试使用自绘的活动画面检验暂停、继续、取消、倒计时、保存重试及音视频轨数量，生成 synthetic.mp4、synthetic.gif 和 synthetic.webp。离屏测试无法验证 KDE 授权弹窗、真实桌面、窗口管理器和托盘行为。
 
+使用安装好两组离线模型和引擎的独立测试桌面时，可运行 `ASTRASHOT_TRANSLATION_TEST=1 ctest --test-dir build -R recognition --output-on-failure` 检查双向翻译、取消、复制和编辑。录音自动测试使用程序合成的信号，无需麦克风。
+
 ## 来源和许可
 
-AstraShot 根据 [Snow Shot 的公开产品说明](https://github.com/mg-chao/snow-shot)、[PixPin 截图操作](https://pixpin.cn/docs/screenshot/basics)、[长截图](https://pixpin.cn/docs/screenshot/long-screenshot)、[快捷键](https://pixpin.cn/docs/settings/built-in-shortcuts)和[贴图操作](https://pixpin.cn/docs/pin/basics)独立实现。Snow Shot 官方仓库说明其应用基于 C++ / Qt 与 Rust，许可为 GPL-3.0-or-later，提供 Windows 与 macOS 版本。这里未引入 Snow Shot 源码、图形资源或 PixPin 专有资源，亦无上游官方关系。功能范围不含音频录制、联网翻译、读取系统控件树或完整 PixPin 功能集。
+AstraShot 根据 [Snow Shot 的公开产品说明](https://github.com/mg-chao/snow-shot)、[PixPin 截图操作](https://pixpin.cn/docs/screenshot/basics)、[长截图](https://pixpin.cn/docs/screenshot/long-screenshot)、[快捷键](https://pixpin.cn/docs/settings/built-in-shortcuts)和[贴图操作](https://pixpin.cn/docs/pin/basics)独立实现。Snow Shot 官方仓库说明其应用基于 C++ / Qt 与 Rust，许可为 GPL-3.0-or-later，提供 Windows 与 macOS 版本。这里未引入 Snow Shot 源码、图形资源或 PixPin 专有资源，亦无上游官方关系。功能范围不含联网翻译、读取系统控件树或完整 PixPin 功能集。
 
 自有代码使用同目录 LICENSE 中的 LicenseRef-MIT-NC-No-Rust 自定义许可，限制商业用途及未经许可的 Rust 重写。Qt 和 GStreamer 使用系统动态库，Tesseract 与 FFmpeg 作为外部命令调用。第三方组件和语言模型各自遵循其原有许可。

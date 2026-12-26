@@ -7,7 +7,8 @@
 
 enum Icon { Focus, Select, Box, Oval, Line, Arrow, Index, Pen, Highlight, Mosaic, Text, Spotlight, Blur,
             Undo, Redo, Scan, Join, Pin, Save, Close, Check, Copy, Open, Settings, Trash, More,
-            History, Timer, Lock, Unlock, Plus, Minus, Back, Eye, Image, Palette, Rotate, Logo, Record, Pause, Resume, Stop };
+            History, Timer, Lock, Unlock, Plus, Minus, Back, Eye, Image, Palette, Rotate, Logo, Record, Pause, Resume, Stop,
+            Translate, Exchange };
 QIcon glyph(Icon shape, QColor color=QColor("#263D4A"));
 QPushButton *button(QString text, Icon shape, QString kind, std::function<void()> onClick);
 QPushButton *actionButton(Icon shape, QString tip, std::function<void()> onClick, bool primary=false);
