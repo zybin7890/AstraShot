@@ -4,6 +4,8 @@
 #include "video.h"
 #include "ui.h"
 #include <QComboBox>
+#include <QProgressBar>
+#include <QSignalBlocker>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -18,7 +20,7 @@
 #include <QUrl>
 
 RegionPreview::RegionPreview(QWidget *parent):QWidget(parent) {
-    setMinimumSize(390,205);setCursor(Qt::CrossCursor);
+    setMinimumSize(290,148);setCursor(Qt::CrossCursor);
     setAccessibleName("在预览画面上拖动框选录制区域");
 }
 void RegionPreview::reset(QImage frame,QRect region) {
@@ -73,18 +75,50 @@ void RegionPreview::paintEvent(QPaintEvent *) {
 }
 
 namespace {
-QString duration(qint64 ms) {
-    return QString("%1:%2").arg(ms/60000,2,10,QChar('0')).arg((ms/1000)%60,2,10,QChar('0'));
+constexpr qint64 second=1000000000LL;
+QString duration(qint64 ms,bool precise=false) {
+    auto text=QString("%1:%2").arg(ms/60000,2,10,QChar('0')).arg((ms/1000)%60,2,10,QChar('0'));
+    if(precise)text+=QString(".%1").arg((ms%1000)/10,2,10,QChar('0'));
+    return text;
 }
+class Choice final:public QComboBox {
+public:
+    Choice(QString id,QString title,QHBoxLayout *row) {
+        setObjectName(id);setAccessibleName(title);
+        auto cell=new QVBoxLayout;
+        cell->setSpacing(4);
+        auto name=label(title,"muted");
+        name->setBuddy(this);
+        cell->addWidget(name);cell->addWidget(this);row->addLayout(cell,1);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        setMinimumContentsLength(4);setMinimumWidth(98);
+        setCursor(Qt::PointingHandCursor);
+        setStyleSheet("QComboBox{padding:7px 6px 7px 10px;border-radius:10px;}"
+            "QComboBox::drop-down{border:none;width:20px;}"
+            "QComboBox::down-arrow{image:none;}"
+            "QComboBox:hover,QComboBox:focus{border-color:#37a99b;}"
+            "QComboBox:disabled{color:#526b75;background:#edf2f5;border-color:#e8eef1;}");
+    }
+protected:
+    void paintEvent(QPaintEvent *e) override {
+        QComboBox::paintEvent(e);
+        if(!isEnabled())return;
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor("#486577"),1.6,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const int x=width()-16,y=height()/2;
+        p.drawPolyline(QPolygon({{x-4,y-2},{x,y+2},{x+4,y-2}}));
+    }
+};
 }
 Recorder::Recorder(QRect crop,QSize source,FrameSource provider):
     synthetic(std::move(provider)),initial(crop),original(source) {
     setAttribute(Qt::WA_DeleteOnClose);
-    setWindowTitle("AstraShot · 短录屏");
+    setWindowTitle("AstraShot · 录屏");
     setWindowFlag(Qt::WindowMinimizeButtonHint);
     auto layout=new QVBoxLayout(this);
-    layout->setContentsMargins(22,20,22,20);
-    layout->setSpacing(13);
+    layout->setContentsMargins(18,16,18,16);
+    layout->setSpacing(11);
     auto header=new QHBoxLayout;
     heading=label("短录屏","title");
     badge=label("仅画面","badge");
@@ -107,25 +141,35 @@ Recorder::Recorder(QRect crop,QSize source,FrameSource provider):
     preview=new RegionPreview;
     layout->addWidget(preview,1);
     connect(preview,&RegionPreview::changed,this,[this](QRect area){region=area;updateInfo();});
-    options=new QWidget;
-    auto row=new QHBoxLayout(options);row->setContentsMargins(0,0,0,0);
-    format=new QComboBox;format->setObjectName("videoFormat");
-    format->addItem("MP4   ·   20 fps",QVariant::fromValue(VideoEncoder::Format::Mp4));
-    format->addItem("GIF   ·   12 fps",QVariant::fromValue(VideoEncoder::Format::Gif));
-    format->addItem("WebP   ·   20 fps",QVariant::fromValue(VideoEncoder::Format::WebP));
-    delay=new QComboBox;delay->setObjectName("videoDelay");
-    for(auto item:{delay,format}) item->setStyleSheet(
-        "QComboBox{padding:7px 9px;border-radius:10px;}"
-        "QComboBox::drop-down{border:0;width:21px;background:transparent;}"
-        "QComboBox:hover{border-color:#6ebfaf;}");
-    delay->addItem("3 秒",3);delay->addItem("5 秒",5);delay->addItem("立即",0);
-    row->addWidget(label("格式","muted"));row->addWidget(format);
-    row->addSpacing(8);row->addWidget(label("倒计时","muted"));row->addWidget(delay);
-    row->addStretch();
+    auto summary=new QHBoxLayout;
+    sizeText=label("","muted");sizeText->setWordWrap(true);
+    summary->addWidget(sizeText,1);
     all=button("全画面",Focus,"",[this]{preview->selectAll();});
-    row->addWidget(all);
+    all->setStyleSheet("QPushButton{padding:5px 10px;}");
+    summary->addWidget(all);layout->addLayout(summary);
+    options=new QWidget;
+    auto settings=new QVBoxLayout(options);
+    settings->setContentsMargins(0,0,0,0);settings->setSpacing(9);
+    auto first=new QHBoxLayout,secondRow=new QHBoxLayout;
+    for(auto row:{first,secondRow}){row->setSpacing(10);settings->addLayout(row);}
+    format=new Choice("videoFormat","格式",first);
+    format->addItem("MP4",QVariant::fromValue(VideoEncoder::Format::Mp4));
+    format->addItem("GIF",QVariant::fromValue(VideoEncoder::Format::Gif));
+    format->addItem("WebP",QVariant::fromValue(VideoEncoder::Format::WebP));
+    rate=new Choice("videoRate","帧率",first);
+    edge=new Choice("videoEdge","长边上限",first);
+    length=new Choice("videoLength","录制上限",secondRow);
+    delay=new Choice("videoDelay","开始倒计时",secondRow);
+    delay->addItem("3 秒",3);delay->addItem("5 秒",5);delay->addItem("立即",0);
+    for(int n:{1,2,10})delay->addItem(QString("%1 秒").arg(n),n);
+    edge->setToolTip("按原图比例缩小，小画面保留原始尺寸");
+    rate->setToolTip("帧率越高，处理器负担越大。流畅度还取决于共享源和编码速度。");
+    connect(format,&QComboBox::currentIndexChanged,this,&Recorder::configureFormat);
+    for(auto box:{rate,edge,length})connect(box,&QComboBox::currentIndexChanged,this,&Recorder::updateInfo);
     layout->addWidget(options);
-    sizeText=label("","muted");layout->addWidget(sizeText);
+    progress=new QProgressBar;
+    progress->setRange(0,1000);progress->setTextVisible(false);
+    progress->setFixedHeight(5);layout->addWidget(progress);
     explanation=label("","hint");explanation->setWordWrap(true);layout->addWidget(explanation);
     detail=label("","muted");detail->setWordWrap(true);
     detail->setStyleSheet("color:#a23b30;");
@@ -139,20 +183,58 @@ Recorder::Recorder(QRect crop,QSize source,FrameSource provider):
         else if(stage==Saved) reset();
     });
     primary=button("",Record,"primary",[this]{action();});
-    primary->setMinimumWidth(124);
+    primary->setMinimumWidth(112);
+    controls->setSpacing(8);
     controls->addWidget(cancel);controls->addStretch();
     controls->addWidget(secondary);controls->addWidget(primary);
     layout->addLayout(controls);
     connect(&timer,&QTimer::timeout,this,&Recorder::process);
     timer.setTimerType(Qt::PreciseTimer);
     new QShortcut(QKeySequence("Ctrl+Return"),this,[this]{if(isRecording()) stop();});
+    pauseKey=new QShortcut(QKeySequence(Qt::Key_Space),this,[this]{pause();});
+    pauseKey->setAutoRepeat(false);
+    configureFormat();
     setStage(Idle);
 }
 Recorder::~Recorder() {cleanup();}
 
+void Recorder::configureFormat() {
+    const auto type=format->currentData().value<VideoEncoder::Format>();
+    const bool mp4=type==VideoEncoder::Format::Mp4;
+    if(rate->isEnabled() && rate->count()) {
+        mp4Rate=rate->currentData().toInt();mp4Edge=edge->currentData().toInt();
+        mp4Seconds=length->currentData().toInt();
+    }
+    QSignalBlocker a(rate),b(edge),c(length);
+    rate->clear();edge->clear();length->clear();
+    for(auto box:{rate,edge,length})box->setEnabled(mp4);
+    if(mp4) {
+        for(int n:{5,16,20,24,30,60})rate->addItem(QString("%1 fps").arg(n),n);
+        for(int n:{960,1280,1920,2560})edge->addItem(QString("%1 px").arg(n),n);
+        for(int n:{1,3,5,15,30})length->addItem(QString("%1 分钟").arg(n),60*n);
+        rate->setCurrentIndex(rate->findData(mp4Rate));edge->setCurrentIndex(edge->findData(mp4Edge));
+        length->setCurrentIndex(length->findData(mp4Seconds));
+    } else {
+        const int fps=type==VideoEncoder::Format::Gif?12:20;
+        rate->addItem(QString("%1 fps").arg(fps),fps);edge->addItem("960 px",960);
+        length->addItem("1 分钟",60);
+    }
+    updateInfo();
+}
 void Recorder::updateInfo() {
-    sizeText->setText(QString("%1 × %2 px    ·    %3").arg(region.width()).arg(region.height())
-                      .arg(region.size()==frameSize?"全画面":"自定义区域"));
+    const bool mp4=format->currentData().value<VideoEncoder::Format>()==VideoEncoder::Format::Mp4;
+    if(!region.isEmpty()) {
+        auto out=VideoEncoder::scaledSize(region.size(),edge->currentData().toInt());
+        if(mp4)out+=QSize(out.width()%2,out.height()%2);
+        QString text=QString("%1  %2×%3").arg(region.size()==frameSize?"全画面":"选区")
+                       .arg(region.width()).arg(region.height());
+        if(out!=region.size())text+=QString("   →   %1×%2").arg(out.width()).arg(out.height());
+        sizeText->setText(text+" px");
+    }
+    if(stage==Idle)explanation->setText(mp4?
+        (rate->currentData().toInt()==60?"60 fps 对设备要求较高。若画面卡顿，可降低帧率或长边上限。":
+                                       "按原比例输出，小画面不放大。暂停时间不计入录制上限。"):
+        "动图使用固定帧率和尺寸上限。需要录制更长时间时，请选 MP4。");
 }
 bool Recorder::isRecording() const {return stage==Recording || stage==Paused;}
 void Recorder::setStage(Stage s) {
@@ -161,7 +243,10 @@ void Recorder::setStage(Stage s) {
     intro->setVisible(s==Idle);
     preview->setVisible(s==Preview);
     options->setVisible(s==Idle || s==Preview);
-    sizeText->setVisible(s==Preview);
+    sizeText->setVisible(s==Preview || isRecording());
+    progress->setVisible(isRecording());
+    pauseKey->setEnabled(isRecording());
+    cancel->setVisible(s!=Finishing);
     all->setVisible(s==Preview);
     detail->setText(warning);detail->setVisible(!warning.isEmpty());
     secondary->setVisible(s==Preview || isRecording() || s==Saved);
@@ -169,7 +254,7 @@ void Recorder::setStage(Stage s) {
     secondary->setText(s==Paused?"继续":s==Recording?"暂停":s==Preview?"重新选择":"再录一段");
     cancel->setText(s==Ready?"丢弃":s==Saved?"关闭":"取消");
     primary->setVisible(s!=Waiting && s!=Finishing && s!=Countdown);
-    heading->setText("短录屏");
+    heading->setText("录屏");
     badge->setStyleSheet({});
     auto accept=[&](QString title,Icon shape) {
         primary->setText(title);primary->setIcon(glyph(shape,Qt::white));
@@ -177,41 +262,48 @@ void Recorder::setStage(Stage s) {
     switch(s) {
     case Idle:
         badge->setText("仅画面");
-        explanation->setText("MP4 最长边 1920 px，GIF 和 WebP 最长边 960 px。最多 60 秒，仅录画面。");
+        updateInfo();
         accept("选择画面",Focus);break;
     case Waiting:
         badge->setText("等待画面");
         explanation->setText("正在连接视频源。请在系统授权窗口中选择要共享的画面。");break;
     case Preview:
         badge->setText("预览中 · 未录制");
-        explanation->setText("拖动框选，右键恢复全画面。请把控制窗移到录制区域外，或在倒计时内最小化。");
+        explanation->setText("拖动框选，右键恢复全画面。请将控制窗移出选区，或在倒计时内最小化。");
+        updateInfo();
         accept("开始录制",Record);break;
     case Countdown:
         heading->setText("准备录制");badge->setText(QString::number(delay->currentData().toInt())+" 秒");
         explanation->setText("录制开始后可随时暂停或停止。");break;
     case Recording:case Paused:
         heading->setText(s==Paused?"已暂停":"正在录制");
-        badge->setText(duration(elapsed)+" / 01:00");
+        badge->setText(duration(elapsed/1000000,s==Paused)+" / "+duration(limit/1000000));
+        sizeText->setText(QString("%1   ·   %2 × %3 px   ·   %4 fps   ·   仅画面")
+            .arg(video->suffix().toUpper()).arg(video->size().width()).arg(video->size().height()).arg(video->rate()));
+        progress->setStyleSheet(QString("QProgressBar{background:#dfe9eb;border:none;border-radius:2px;}"
+            "QProgressBar::chunk{background:%1;border-radius:2px;}").arg(s==Paused?"#e1a02c":"#008a7b"));
+        progress->setValue(int(elapsed*1000/limit));
         badge->setStyleSheet(s==Paused?"background:#fff0cc;color:#875609;":"background:#ffe4e3;color:#bb353c;");
-        explanation->setText(s==Paused?"暂停期间不会写入画面，共享连接仍在。":"仅录画面   ·   Ctrl+Enter 停止   ·   Esc 取消");
+        explanation->setText(s==Paused?"共享仍连接，暂停期间不采样。按空格继续录制。":"空格 暂停   ·   Ctrl+Enter 停止   ·   Esc 取消");
         accept("停止录制",Stop);break;
     case Finishing:
         heading->setText("正在生成文件");badge->setText("已停止");
         explanation->setText("共享已结束，正在完成本地编码。");break;
     case Ready:case Saved:
         heading->setText(s==Ready?"录制完成":"文件已保存");
-        badge->setText(video->suffix().toUpper()+"  ·  "+duration(1000LL*video->count()/video->rate()));
+        badge->setText(video->suffix().toUpper()+"  ·  "+duration(1000LL*video->count()/video->rate(),true));
         explanation->setText(s==Saved?QDir::toNativeSeparators(saved):
-            QString("画面 %1 × %2 px   ·   无音频   ·   请选择保存位置。")
-            .arg(video->size().width()).arg(video->size().height()));
+            QString("%1 × %2 px   ·   %3 fps   ·   %4 帧   ·   无音频\n请选择保存位置。")
+            .arg(video->size().width()).arg(video->size().height()).arg(video->rate()).arg(video->count()));
         if(s==Ready) accept("保存文件",Save);else accept("打开文件",Open);
         break;
     }
     setWindowTitle(heading->text()+"   "+badge->text()+" · AstraShot");
     emit statusChanged(heading->text()+"  "+badge->text());
     layout()->activate();
-    if(s==Preview) resize(650,505);
-    else resize(compact?410:526,layout()->sizeHint().height());
+    const int width=s==Preview?620:compact?416:488;
+    const int height=layout()->hasHeightForWidth()?layout()->totalHeightForWidth(width):layout()->sizeHint().height();
+    resize(width,s==Preview?qMax(580,height):height);
 }
 
 void Recorder::action() {
@@ -278,6 +370,7 @@ void Recorder::reset(QString message) {
     if(isMinimized()) showNormal();
 }
 void Recorder::reject() {
+    if(stage==Finishing)return;
     cleanup();QDialog::reject();
 }
 void Recorder::begin() {
@@ -292,11 +385,20 @@ void Recorder::begin() {
         emit fileReady();
     },Qt::QueuedConnection);
     QString error;
-    if(!video->start(region,format->currentData().value<VideoEncoder::Format>(),error)) return reset(error);
+    if(!video->start(region,format->currentData().value<VideoEncoder::Format>(),error,
+                     rate->currentData().toInt(),edge->currentData().toInt()))return reset(error);
     elapsed=0;
+    limit=second*length->currentData().toInt();
     setStage(Recording);
-    clock.start();timer.start(20);
+    clock.start();
     process();
+}
+void Recorder::displayTime(qint64 ns) {
+    progress->setValue(int(ns*1000/limit));
+    const auto stamp=duration(ns/1000000)+" / "+duration(limit/1000000);
+    if(badge->text()==stamp)return;
+    badge->setText(stamp);setWindowTitle("正在录制   "+stamp+" · AstraShot");
+    emit statusChanged("正在录制  "+stamp);
 }
 void Recorder::process() {
     if(stage==Countdown) {
@@ -306,42 +408,61 @@ void Recorder::process() {
         return;
     }
     if(stage!=Recording || !video) return;
-    const qint64 ms=elapsed+clock.elapsed();
-    const auto stamp=duration(ms)+" / 01:00";
-    if(badge->text()!=stamp) {
-        badge->setText(stamp);setWindowTitle("正在录制   "+stamp+" · AstraShot");
-        emit statusChanged("正在录制  "+stamp);
+    const qint64 now=elapsed+clock.nsecsElapsed();
+    if(now>=limit)return stop();
+    displayTime(now);
+    const int fps=video->rate();
+    const int due=int(now*fps/second)+1;
+    if(due-video->count()+video->backlog()>2*fps) {
+        warning="编码速度不足，已提前结束并保留当前片段。可降低帧率或长边上限。";
+        return stop();
     }
-    if(ms>=60000) {stop();return;}
-    const int due=int(ms*video->rate()/1000)+1;
-    if(due<=video->count()) return;
-    if(due-video->count()>video->rate()) {
-        warning="编码速度不足，已提前停止并保留已编码画面。";stop();return;
+    if(due>video->count()) {
+        if(!video->writable())video->holdUntil(due);
+        else {
+            QString error;
+            auto frame=synthetic?synthetic():stream->next(error);
+            if(!error.isEmpty() || frame.size()!=frameSize) {
+                warning=error.isEmpty()?"画面尺寸发生变化，已结束本段。":error;
+                if(video->count())stop();else reset(warning);
+                return;
+            }
+            if(!video->pushAt(frame,due,error))return reset(error);
+        }
     }
-    if(!video->writable()) return;
-    QString error;
-    auto frame=synthetic?synthetic():stream->next(error);
-    if(!error.isEmpty() || frame.size()!=frameSize) {
-        warning=error.isEmpty()?"画面尺寸发生变化，已结束本段。":error;
-        if(video->count()) stop();else reset(warning);
-        return;
-    }
-    while(video->count()<due && video->writable()) {
-        if(!video->push(frame,error)) return reset(error);
-    }
+    // Absolute deadlines avoid accumulating the rounding error of a 16/17 ms
+    // periodic timer. Include capture and conversion time in this calculation.
+    const qint64 next=(second*video->count()+fps-1)/fps;
+    const qint64 wait=next-elapsed-clock.nsecsElapsed();
+    timer.start(qMax(1,int((wait+999999)/1000000)));
+}
+void Recorder::freeze() {
+    timer.stop();
+    elapsed=qMin(limit,elapsed+clock.nsecsElapsed());
+    const int fps=video->rate();
+    // Preserve the final partial interval and any slots missed while the UI
+    // was busy. Never acquire another image after a pause or stop request.
+    const int target=int((elapsed*fps+second-1)/second);
+    const int ceiling=video->count()+qMax(0,2*fps-video->backlog());
+    if(target>ceiling && warning.isEmpty())warning="录制中断时间过长，已保留中断前的片段。";
+    video->holdUntil(qMin(target,ceiling));
 }
 void Recorder::pause() {
     if(stage==Recording) {
-        elapsed+=clock.elapsed();
-        timer.stop();setStage(Paused);
+        freeze();
+        setStage(Paused);
+        if(elapsed==limit || !warning.isEmpty())stop();
     } else if(stage==Paused) {
-        setStage(Recording);clock.start();timer.start(20);
+        setStage(Recording);
+        clock.start();process();
     }
 }
 void Recorder::stop() {
-    if(!isRecording()) return;
-    timer.stop();
+    if(!isRecording())return;
+    if(stage==Recording)freeze();
     releaseSource();
+    if(warning.isEmpty() && video->repeats()>=video->rate() && video->repeats()*10>video->count())
+        warning="部分画面未及时采集，已用上一帧补齐时长。下次可降低帧率或长边上限。";
     setStage(Finishing);
     video->finalize();
 }

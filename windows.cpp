@@ -15,14 +15,12 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainterPath>
-#include <QPlainTextEdit>
 #include <QProcess>
 #include <QScreen>
 #include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
-#include <QTextDocumentFragment>
 #include <QToolTip>
 #include <QWindow>
 #include <cmath>
@@ -557,57 +555,4 @@ void LongWindow::refresh() {
     preview->resize(scaled.size());
     auto seamPos=qRound((joined.height()-frames.last().height()+overlap->value())*double(scaled.height())/joined.height());
     QTimer::singleShot(0,this,[this,seamPos]{scroll->verticalScrollBar()->setValue(seamPos-scroll->height()/2);});
-}
-
-void recognize(QImage image,QWidget *parent) {
-    auto window=new QDialog(parent);
-    window->setAttribute(Qt::WA_DeleteOnClose);
-    window->setWindowTitle("AstraShot · 文字识别");
-    window->resize(610,440);
-    auto box=new QVBoxLayout(window);
-    box->setContentsMargins(22,22,22,22);
-    box->setSpacing(12);
-    auto language=QSettings().value("language","chi_sim+eng").toString();
-    box->addWidget(label("文字识别","title"));
-    auto status=label("正在本机识别    ·    "+language,"muted");
-    status->setWordWrap(true);
-    box->addWidget(status);
-    auto text=new QPlainTextEdit;
-    text->setPlaceholderText("识别完成后可校对和复制文字");
-    box->addWidget(text);
-    auto row=new QHBoxLayout;row->addStretch();
-    row->addWidget(button("关闭",Close,"",[window]{window->close();}));
-    auto copy=button("复制文字",Copy,"primary",[text,status]{
-        auto range=text->textCursor();
-        qApp->clipboard()->setText(range.hasSelection()?range.selection().toPlainText():text->toPlainText());
-        status->setText("已复制到剪贴板");
-    });
-    copy->setEnabled(false);
-    QObject::connect(text,&QPlainTextEdit::textChanged,window,[copy,text]{copy->setEnabled(!text->toPlainText().isEmpty());});
-    row->addWidget(copy);
-    box->addLayout(row);
-    window->show();
-    auto exe=QStandardPaths::findExecutable("tesseract");
-    if (exe.isEmpty()) {
-        status->setText("未找到 Tesseract。请安装 tesseract-ocr、tesseract-ocr-chi-sim 和 tesseract-ocr-eng。");return;
-    }
-    auto process=new QProcess(window);
-    QObject::connect(window,&QDialog::finished,process,[process]{if(process->state()!=QProcess::NotRunning) process->kill();});
-    QObject::connect(process,&QProcess::errorOccurred,window,[status,process]{status->setText("识别进程异常。"+process->errorString());});
-    QObject::connect(process,&QProcess::finished,window,[process,text,status,language](int code,QProcess::ExitStatus state) {
-        if(code!=0 || state!=QProcess::NormalExit) {
-            status->setText("识别失败，请检查已安装的语言包。");
-            text->setPlainText(QString::fromUtf8(process->readAllStandardError()).trimmed());
-            return;
-        }
-        auto plain=QString::fromUtf8(process->readAllStandardOutput()).trimmed();
-        text->setPlainText(plain);
-        status->setText(plain.isEmpty()?"未检测到文字，请缩小选区后重试。":QString("本地识别完成    ·    %1    ·    %2 字符").arg(language).arg(plain.size()));
-    });
-    QBuffer input;
-    input.open(QIODevice::WriteOnly);
-    if(!image.save(&input,"PNG")) {status->setText("无法准备识别图像。");return;}
-    process->start(exe,{"stdin","stdout","-l",language,"--psm","6"});
-    process->write(input.data());
-    process->closeWriteChannel();
 }

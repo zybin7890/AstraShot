@@ -5,6 +5,7 @@
 #include <QLineEdit>
 #include <QCheckBox>
 #include "recorder.h"
+#include "video.h"
 #include <QComboBox>
 #include <QJsonArray>
 #include <QPointer>
@@ -856,6 +857,189 @@ private slots:
         QCOMPARE(v["height"].toInt(),format?345:346);
         QVERIFY(v["nb_frames"].toString().toInt()>=14);
         QVERIFY(v["duration"].toString().toDouble()>0.6);
+    }
+    void recorderNarrow() {
+        if(QStandardPaths::findExecutable("ffmpeg").isEmpty())QSKIP("FFmpeg unavailable");
+        auto art=specimen(1920,1080);
+        Recorder panel({}, {},[&]{return art;});
+        panel.setAttribute(Qt::WA_DeleteOnClose,false);
+        panel.show();
+        auto start=findButton(panel,"选择画面");
+        QVERIFY(start);start->click();
+        for(auto setting:{std::pair{"videoRate",60},{"videoEdge",1280},{"videoLength",1800}}) {
+            auto box=panel.findChild<QComboBox*>(setting.first);
+            QVERIFY(box && box->findData(setting.second)>=0);
+            box->setCurrentIndex(box->findData(setting.second));
+        }
+        panel.resize(392,540);
+        view(panel,"record-narrow");
+        QVERIFY(panel.width()<=392);
+        for(auto box:panel.findChildren<QComboBox*>()) {
+            QVERIFY(box->isVisible());
+            QVERIFY(box->width()>=box->fontMetrics().horizontalAdvance(box->currentText())+28);
+            QVERIFY(panel.rect().contains(QRect(box->mapTo(&panel,QPoint()),box->size())));
+        }
+        for(auto button:panel.findChildren<QPushButton*>())if(button->isVisible())
+            QVERIFY(panel.rect().contains(QRect(button->mapTo(&panel,QPoint()),button->size())));
+    }
+    void encoderDrain() {
+        if(QStandardPaths::findExecutable("ffmpeg").isEmpty())QSKIP("FFmpeg unavailable");
+        QImage frame(640,360,QImage::Format_RGB32);
+        VideoEncoder encoder(this);
+        QSignalSpy done(&encoder,&VideoEncoder::complete);
+        QString error;
+        QVERIFY2(encoder.start(frame.rect(),VideoEncoder::Format::Mp4,error,60,1920),qPrintable(error));
+        frame.fill(Qt::red);
+        QVERIFY(encoder.push(frame,error));
+        frame.fill(Qt::green);
+        QVERIFY(encoder.pushAt(frame,30,error));
+        frame.fill(Qt::blue);
+        QVERIFY(encoder.pushAt(frame,61,error));
+        // No event processing so far. The last (blue) frame is still queued.
+        qInfo()<<"frames pending at stop"<<encoder.backlog();
+        QVERIFY(encoder.backlog()>0);
+        encoder.finalize();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,15000);
+        QVERIFY2(done.at(0).first().toString().isEmpty(),qPrintable(done.at(0).first().toString()));
+        QCOMPARE(encoder.backlog(),0);
+        const auto path=QDir::current().absoluteFilePath("queue-tail.mp4");
+        QVERIFY2(encoder.save(path,error),qPrintable(error));
+        QProcess decode;
+        decode.start("ffmpeg",{"-v","error","-i",path,"-vf","scale=1:1:flags=area","-pix_fmt","rgb24",
+                               "-f","rawvideo","pipe:1"});
+        QVERIFY(decode.waitForFinished(15000));QCOMPARE(decode.exitCode(),0);
+        auto pixels=decode.readAllStandardOutput();
+        QCOMPARE(pixels.size(),61*3);
+        for(int i=0;i<61;++i) {
+            int channel=i<29?0:i<60?1:2;
+            QVERIFY(uchar(pixels[i*3+channel])>210);
+        }
+    }
+    void recordingRates_data() {
+        QTest::addColumn<int>("fps");
+        QTest::addColumn<int>("runningMs");
+        QTest::newRow("mp4-30")<<30<<970;
+        QTest::newRow("mp4-60")<<60<<1060;
+        if(qEnvironmentVariableIsSet("ASTRASHOT_TEST_LONG_RECORD"))
+            QTest::newRow("over-one-minute")<<30<<62100;
+    }
+    void recordingRates() {
+        QFETCH(int,fps);
+        QFETCH(int,runningMs);
+        if(QStandardPaths::findExecutable("ffmpeg").isEmpty() || QStandardPaths::findExecutable("ffprobe").isEmpty())
+            QSKIP("FFmpeg and ffprobe required");
+        const bool extended=runningMs>60000;
+        const QSize source=extended?QSize(320,180):QSize(1280,720);
+        int reads=0;
+        QColor fill="#da3124";
+        // The first frame is captured synchronously inside the button click.
+        // Include its generation and conversion, but exclude preview and setup.
+        QElapsedTimer active;
+        Recorder panel({},{},[&]{
+            if(reads && !active.isValid())active.start();
+            QImage frame(source,QImage::Format_RGB32);
+            frame.fill(fill);++reads;
+            QPainter p(&frame);p.fillRect((reads*9)%source.width(),0,8,source.height(),Qt::white);
+            p.end();return frame;
+        });
+        panel.setAttribute(Qt::WA_DeleteOnClose,false);
+        panel.show();qApp->processEvents();
+        auto type=panel.findChild<QComboBox*>("videoFormat");
+        auto rate=panel.findChild<QComboBox*>("videoRate");
+        auto edge=panel.findChild<QComboBox*>("videoEdge");
+        auto length=panel.findChild<QComboBox*>("videoLength");
+        auto delay=panel.findChild<QComboBox*>("videoDelay");
+        QVERIFY(type && rate && edge && length && delay);
+        QCOMPARE(rate->currentData().toInt(),20);
+        QCOMPARE(edge->currentData().toInt(),1920);
+        QCOMPARE(length->currentData().toInt(),60);
+        rate->setCurrentIndex(rate->findData(fps));
+        edge->setCurrentIndex(edge->findData(960));
+        length->setCurrentIndex(length->findData(180));
+        delay->setCurrentIndex(delay->findData(0));
+        type->setCurrentIndex(1);
+        QVERIFY(!edge->isEnabled() && !rate->isEnabled() && !length->isEnabled());
+        QCOMPARE(rate->currentData().toInt(),12);
+        type->setCurrentIndex(0);
+        QCOMPARE(rate->currentData().toInt(),fps);
+        QCOMPARE(edge->currentData().toInt(),960);
+        QCOMPARE(length->currentData().toInt(),180);
+        auto start=findButton(panel,"选择画面");
+        QVERIFY(start);start->click();
+        QSignalSpy ready(&panel,&Recorder::fileReady);
+        auto run=[](int ms) {
+            QEventLoop events;
+            QTimer::singleShot(ms,Qt::PreciseTimer,&events,&QEventLoop::quit);
+            events.exec();
+        };
+        start->click();QVERIFY(panel.isRecording());
+        QVERIFY(active.isValid());
+        run(390);
+        if(fps==60)view(panel,"record-active");
+        auto pause=findButton(panel,"暂停");
+        QVERIFY(pause);
+        const auto first=active.nsecsElapsed();
+        QTest::keyClick(&panel,Qt::Key_Space);
+        QCOMPARE(pause->text(),QString("继续"));
+        const int held=reads;
+        fill=Qt::blue;
+        run(365);
+        QCOMPARE(reads,held);
+        fill=QColor("#25b951");
+        active.invalidate();
+        pause->click();
+        // A partial frame held at pause can cover the first resumed interval.
+        if(!active.isValid())active.start();
+        run(runningMs-390);
+        // Deliberately block the GUI once. The final intervals must be
+        // included even when Stop arrives before the next timer callback.
+        QTest::qSleep(125);
+        const int lastRead=reads;
+        const auto activeNs=first+active.nsecsElapsed();
+        if(fps==60)pause->click();
+        panel.stop();
+        QVERIFY(!panel.isRecording());
+        panel.reject(); // an accidental Escape during finalisation
+        QTRY_COMPARE_WITH_TIMEOUT(ready.count(),1,15000);
+        QCOMPARE(reads,lastRead);
+        const auto path=QDir::current().absoluteFilePath(QString("timeline-%1.mp4").arg(extended?0:fps));
+        QString error;
+        QVERIFY2(panel.saveTo(path,error),qPrintable(error));
+        QProcess probe;
+        probe.start("ffprobe",{"-v","error","-show_entries",
+            "stream=codec_name,codec_type,width,height,nb_frames,duration,avg_frame_rate,time_base,duration_ts","-of","json",path});
+        QVERIFY(probe.waitForFinished(10000));QCOMPARE(probe.exitCode(),0);
+        auto tracks=QJsonDocument::fromJson(probe.readAllStandardOutput()).object()["streams"].toArray();
+        QCOMPARE(tracks.size(),1);
+        auto v=tracks.first().toObject();
+        QCOMPARE(v["codec_type"].toString(),QString("video"));
+        QCOMPARE(v["codec_name"].toString(),QString("h264"));
+        QCOMPARE(v["avg_frame_rate"].toString(),QString("%1/1").arg(fps));
+        QCOMPARE(v["width"].toInt(),extended?320:960);
+        QCOMPARE(v["height"].toInt(),extended?180:540);
+        const int frames=v["nb_frames"].toString().toInt();
+        const double seconds=v["duration"].toString().toDouble();
+        qInfo()<<"source reads (excluding preview)"<<reads-1<<"active seconds"<<activeNs/1.e9<<v;
+        QCOMPARE(v["time_base"].toString(),QString("1/24000"));
+        QCOMPARE(v["duration_ts"].toInteger()*fps,qint64(frames)*24000);
+        QVERIFY(qAbs(seconds*fps-frames)<0.001);
+        // One partial interval, plus button dispatch.
+        QVERIFY(qAbs(seconds-activeNs/1.e9)<1./fps+0.025);
+        if(extended)QVERIFY(seconds>60.);
+        QProcess decode;
+        decode.start("ffmpeg",{"-v","error","-i",path,"-vf","scale=1:1:flags=area","-pix_fmt","rgb24",
+                               "-f","rawvideo","pipe:1"});
+        QVERIFY(decode.waitForFinished(15000));QCOMPARE(decode.exitCode(),0);
+        const auto pixels=decode.readAllStandardOutput();
+        QCOMPARE(pixels.size(),frames*3);
+        int reds=0;
+        for(int i=0;i<frames;++i) {
+            auto r=uchar(pixels[3*i]),g=uchar(pixels[3*i+1]),b=uchar(pixels[3*i+2]);
+            QVERIFY(b<qMax(r,g)); // the blue pause image must never appear
+            if(r>g) {QCOMPARE(reds,i);++reds;}
+        }
+        QVERIFY(qAbs(reds/double(fps)-first/1.e9)<1./fps+0.045);
+        QVERIFY(reds<frames-2);
     }
     void countdownAndStop() {
         if(QStandardPaths::findExecutable("ffmpeg").isEmpty()) QSKIP("FFmpeg unavailable");

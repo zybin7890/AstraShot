@@ -74,8 +74,8 @@ Depends: $deps, qt6-qpa-plugins, qt6-wayland, xdg-desktop-portal, xdg-desktop-po
 Recommends: tesseract-ocr, tesseract-ocr-chi-sim, tesseract-ocr-eng, fonts-noto-cjk, qt6-image-formats-plugins
 Description: Capture and annotate screenshots on KDE Plasma
  Capture via the Wayland desktop portal or X11, annotate and pin images,
- stitch scrolling content, recognize text with an offline OCR engine,
- and capture silent MP4 or GIF recordings.
+ stitch scrolling content, recognize text and tables offline, export
+ DOCX and XLSX, and capture silent MP4, GIF or WebP recordings.
 EOF
 (cd "$pkg" && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
 deb="${name}_${version}_${arch}.deb"

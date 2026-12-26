@@ -5,6 +5,8 @@
 #include <QTimer>
 #include <functional>
 class QLabel;
+class QProgressBar;
+class QShortcut;
 class QComboBox;
 class QPushButton;
 class ScreenStream;
@@ -53,14 +55,21 @@ private:
     RegionPreview *preview;
     QLabel *heading,*badge,*detail,*sizeText,*explanation;
     QWidget *options,*intro;
-    QComboBox *format,*delay;
+    QComboBox *format,*delay,*rate,*edge,*length;
+    QProgressBar *progress;
+    QShortcut *pauseKey;
+    int mp4Rate=20,mp4Edge=1920,mp4Seconds=60;
+    void configureFormat();
+    void displayTime(qint64 ns);
+    void freeze();
     QPushButton *primary,*secondary,*cancel,*all;
     FrameSource synthetic;
     ScreenStream *stream=nullptr;
     VideoEncoder *video=nullptr;
     QTimer timer;
     QElapsedTimer clock;
-    qint64 elapsed=0;
+    // Nanoseconds of active recording, excluding all pauses.
+    qint64 elapsed=0,limit=0;
     QRect initial,region;
     QSize original,frameSize;
     QString saved,warning;
