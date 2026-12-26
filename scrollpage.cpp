@@ -4,12 +4,153 @@
 #include "screencast.h"
 #include "ui.h"
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QGridLayout>
+#include <QPaintEvent>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QWheelEvent>
+
+QVBoxLayout *stitchControls(QHBoxLayout *layout,int width) {
+    class Controls final: public QScrollArea {
+    public:
+        QVBoxLayout *side=nullptr;
+        void resizeEvent(QResizeEvent *e) override {
+            if(side) side->setSpacing(height()<520?4:9);
+            QScrollArea::resizeEvent(e);
+        }
+    };
+    auto controls=new Controls;
+    auto panel=new QWidget;
+    controls->side=new QVBoxLayout(panel);
+    controls->side->setContentsMargins(4,4,7,4);
+    controls->setFixedWidth(width);
+    controls->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    controls->setWidgetResizable(true);controls->setWidget(panel);
+    panel->setAutoFillBackground(false);
+    layout->addWidget(controls);
+    return controls->side;
+}
+
+StitchDirection::StitchDirection(const QString &id,std::function<void(StitchAxis)> changed) {
+    auto layout=new QHBoxLayout(this);
+    layout->setContentsMargins(0,0,0,0);layout->setSpacing(4);
+    auto group=new QButtonGroup(this);
+    auto add=[&](bool across) {
+        auto b=new QPushButton(across?"横向":"纵向");
+        b->setObjectName(id+(across?"Horizontal":"Vertical"));
+        b->setToolTip(across?"向右滚动，拼接同高画面":"向下滚动，拼接同宽画面");
+        b->setCursor(Qt::PointingHandCursor);
+        b->setAutoDefault(false);
+        b->setCheckable(true);
+        b->setFixedSize(67,32);
+        b->setStyleSheet(
+            "QPushButton {border-radius:10px;outline:none;font-size:13px;padding:0;color:#4c6674;}"
+            "QPushButton:checked{color:#006458;background:#d8f4ec;border-color:#71cabb;font-weight:600;}"
+            "QPushButton:disabled:!checked{color:#92a2aa;}"
+            "QPushButton:focus{border:2px solid #0c9386;}");
+        QPixmap arrows(32,32);arrows.fill(Qt::transparent);
+        QPainter p(&arrows);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor("#08766b"),3,Qt::SolidLine,Qt::RoundCap));
+        p.translate(16,16);
+        if(!across) p.rotate(90);
+        p.drawLine(-12,0,12,0);
+        for(int s:{-1,1}) for(int t:{-1,1}) p.drawLine(s*12,0,s*6,t*6);
+        p.end();
+        arrows.setDevicePixelRatio(2);
+        b->setIcon(QIcon(arrows));b->setIconSize({15,15});
+        connect(b,&QPushButton::clicked,this,[changed,across]{changed({across?Qt::Horizontal:Qt::Vertical});});
+        group->addButton(b);layout->addWidget(b);
+        return b;
+    };
+    vertical=add(false);horizontal=add(true);vertical->setChecked(true);
+}
+void StitchDirection::select(StitchAxis axis) {
+    (axis.horizontal()?horizontal:vertical)->setChecked(true);
+}
+
+StitchPreview::StitchPreview(QScrollArea *area,const QList<StitchBand> &content,bool live):
+    area(area),content(content),live(live) {
+    area->setObjectName(live?"scrollPreview":"manualPreview");
+    area->setAlignment(Qt::AlignCenter);
+    area->setStyleSheet(
+        "QScrollArea{background:#e0e8ee;border-radius:14px;}"
+        "QScrollBar:horizontal{background:transparent;height:10px;}"
+        "QScrollBar::handle:horizontal{background:#95adb6;min-width:26px;border-radius:5px;}"
+        "QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0;}");
+    area->setWidget(this);
+    setAutoFillBackground(false);
+    area->viewport()->installEventFilter(this);
+    follow.setSingleShot(true);
+    connect(&follow,&QTimer::timeout,this,[this]{
+        if(canvas.isEmpty() || this->content.isEmpty()) return;
+        auto bar=axis.horizontal()?this->area->horizontalScrollBar():this->area->verticalScrollBar();
+        const int seam=axis.length(canvas)-this->content.constLast().length(axis);
+        const int focus=qRound(seam*double(axis.length(size()))/axis.length(canvas));
+        bar->setValue(this->live?bar->maximum():focus-bar->pageStep()/2);
+    });
+}
+void StitchPreview::display(QSize pixels,StitchAxis mode) {
+    axis=mode;canvas=pixels;
+    fit();
+    update();
+}
+void StitchPreview::fit() {
+    const auto viewport=area->viewport()->size();
+    if(canvas.isEmpty()) {resize(viewport);return;}
+    const int room=qMax(30,axis.span(viewport)-20);
+    const auto scale=qMin(1.,double(room)/axis.span(canvas));
+    resize(qMax(1,qRound(canvas.width()*scale)),qMax(1,qRound(canvas.height()*scale)));
+    follow.start(0);
+}
+bool StitchPreview::eventFilter(QObject *object,QEvent *event) {
+    if(event->type()==QEvent::Resize) fit();
+    else if(event->type()==QEvent::Wheel && axis.horizontal()) {
+        auto wheel=static_cast<QWheelEvent*>(event);
+        auto bar=area->horizontalScrollBar();
+        if(bar->maximum() && !wheel->angleDelta().x() && !wheel->pixelDelta().x()) {
+            int amount=wheel->pixelDelta().y();
+            if(!amount) amount=wheel->angleDelta().y();
+            bar->setValue(bar->value()-amount);
+            return true;
+        }
+    }
+    return QWidget::eventFilter(object,event);
+}
+void StitchPreview::paintEvent(QPaintEvent *event) {
+    QPainter p(this);
+    if(canvas.isEmpty() || content.isEmpty()) {
+        p.setPen(QColor("#536b7b"));
+        p.drawText(rect(),Qt::AlignCenter,live?"等待画面稳定…":"添加图像后可预览接缝");
+        return;
+    }
+    const auto dirty=event->rect();
+    const auto factor=double(axis.length(size()))/axis.length(canvas);
+    const int start=axis.horizontal()?dirty.x():dirty.y();
+    const int begin=qMax(0,qFloor(start/factor)-1);
+    const int end=qMin(axis.length(canvas),qCeil((start+axis.length(dirty.size()))/factor)+1);
+    p.save();
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.scale(double(width())/canvas.width(),double(height())/canvas.height());
+    paintStitch(p,content,axis,canvas,begin,end);
+    p.restore();
+    // Decorations belong only to this widget, never to the exported pixels.
+    if(live) {
+        const int span=qRound(axis.length(content.last().source.size())*factor);
+        const auto active=axis.band(axis.length(size())-span,span,axis.span(size())).adjusted(1,1,-1,-1);
+        p.setPen(QPen(QColor("#12c49c"),2));
+        p.drawRect(active);
+    }
+    if(content.size()<2) return;
+    int pos=qRound((axis.length(canvas)-content.last().length(axis))*factor);
+    const auto a=axis.offset(pos),b=a+(axis.horizontal()?QPoint(0,height()):QPoint(width(),0));
+    p.setPen(QPen(QColor(250,255,255,185),2));p.drawLine(a,b);
+    p.setPen(QPen(QColor("#007f75"),1,Qt::DashLine));p.drawLine(a,b);
+}
 
 ScrollPage::ScrollPage(QWidget *parent,Source provider):QWidget(parent),simulated(std::move(provider)) {
     auto layout=new QHBoxLayout(this);
@@ -24,26 +165,28 @@ ScrollPage::ScrollPage(QWidget *parent,Source provider):QWidget(parent),simulate
     picker->setAccessibleName("拖动框选滚动拼接区域");
     view->addWidget(picker);
     scroll=new QScrollArea;
-    scroll->setAlignment(Qt::AlignCenter);
-    scroll->setStyleSheet("QScrollArea{background:#dce8ed;border-radius:15px;}");
-    image=label("等待画面稳定…","muted");
-    image->setAlignment(Qt::AlignCenter);
-    scroll->setWidget(image);view->addWidget(scroll);
+    image=new StitchPreview(scroll,join.content(),true);
+    view->addWidget(scroll);
     layout->addWidget(view,1);
-    auto panel=new QWidget;panel->setFixedWidth(270);
-    auto side=new QVBoxLayout(panel);
-    side->setContentsMargins(4,4,4,4);side->setSpacing(11);
-    layout->addWidget(panel);
+    auto side=stitchControls(layout,279);
     auto top=new QHBoxLayout;
     title=label("滚动拼接","title");
     badge=label("","badge");
     top->addWidget(title);top->addStretch();top->addWidget(badge);
     side->addLayout(top);
     summary=label("","section");side->addWidget(summary);
+    directionBox=new QWidget;
+    auto mode=new QHBoxLayout(directionBox);
+    mode->setContentsMargins(0,0,0,0);
+    mode->addWidget(label("拼接方向","muted"));mode->addStretch();
+    direction=new StitchDirection("scroll",[this](StitchAxis axis){
+        chosen=axis;changeCrop(crop);
+    });
+    mode->addWidget(direction);side->addWidget(directionBox);
     help=label("","muted");help->setWordWrap(true);side->addWidget(help);
     geometryBox=new QWidget;
     auto fields=new QGridLayout(geometryBox);
-    fields->setContentsMargins(0,0,0,0);fields->setSpacing(7);
+    fields->setContentsMargins(0,0,0,0);fields->setSpacing(5);
     auto entry=[&](const QString &caption,int row,int col){
         auto spin=new QSpinBox;spin->setObjectName("crop"+caption);
         spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
@@ -63,10 +206,15 @@ ScrollPage::ScrollPage(QWidget *parent,Source provider):QWidget(parent),simulate
     });
     side->addWidget(geometryBox);
     minimize=new QCheckBox("开始后最小化，返回时暂停");
+    minimize->setObjectName("scrollMinimize");
     minimize->setChecked(true);
     side->addWidget(minimize);
+    autoCrop=new QCheckBox("回滚时自动裁剪");
+    autoCrop->setObjectName("scrollAutoCrop");
+    autoCrop->setToolTip("只裁剪能在最近记录中核对的位置，无法确认时保留原图。");
+    side->addWidget(autoCrop);
     message=label("","muted");message->setWordWrap(true);
-    message->setMinimumHeight(42);side->addWidget(message);
+    message->setMinimumHeight(34);side->addWidget(message);
     primary=button("开始拼接",Check,"primary",[this]{
         if(state==Selecting || state==Paused) start();
         else if(state==Live) pause();
@@ -75,8 +223,7 @@ ScrollPage::ScrollPage(QWidget *parent,Source provider):QWidget(parent),simulate
     undo=button("撤销上次拼接",Undo,"",[this]{
         if(running()) pause();
         if(!join.undo()) return;
-        finalImage={};scrollWarning.clear();
-        if(state==Review) finalImage=join.image();
+        scrollWarning.clear();
         refreshPreview();
         message->setText("已撤销。继续前请把页面滚回匹配位置。");
     });
@@ -84,9 +231,9 @@ ScrollPage::ScrollPage(QWidget *parent,Source provider):QWidget(parent),simulate
     side->addStretch();
     commands=new QWidget;
     auto output=new QGridLayout(commands);output->setContentsMargins(0,0,0,0);
-    output->addWidget(button("复制",Copy,"",[this]{stop();if(!finalImage.isNull()) emit copy(finalImage);}),0,0);
-    output->addWidget(button("保存",Save,"",[this]{stop();if(!finalImage.isNull()) emit save(finalImage);}),0,1);
-    output->addWidget(button("继续标注",Pen,"primary",[this]{stop();if(!finalImage.isNull()) emit edit(finalImage);}),1,0,1,2);
+    output->addWidget(button("复制",Copy,"",[this]{this->output(&ScrollPage::copy);}),0,0);
+    output->addWidget(button("保存",Save,"",[this]{this->output(&ScrollPage::save);}),0,1);
+    output->addWidget(button("继续标注",Pen,"primary",[this]{this->output(&ScrollPage::edit);}),1,0,1,2);
     side->addWidget(commands);
     restart=button("重新选择画面",Rotate,"",[this]{request();});
     side->addWidget(restart);
@@ -99,11 +246,18 @@ ScrollPage::ScrollPage(QWidget *parent,Source provider):QWidget(parent),simulate
 ScrollPage::~ScrollPage() {release();}
 bool ScrollPage::running() const {return state==Live;}
 bool ScrollPage::inProgress() const {return state==Live || state==Paused;}
-QImage ScrollPage::result() const {return finalImage.isNull()?join.image():finalImage;}
+QImage ScrollPage::result() const {return join.image();}
+void ScrollPage::output(void (ScrollPage::*operation)(QImage)) {
+    stop();
+    auto pixels=result();
+    if(pixels.isNull()) {message->setText("内存不足，请撤销末段后再试。");return;}
+    (this->*operation)(pixels);
+}
 
-void ScrollPage::enter(QRect rect,QSize full) {
+void ScrollPage::enter(QRect rect,QSize full,StitchAxis axis,bool cropReverse) {
     previous=rect;original=full;
-    if(!finalImage.isNull()) {updateState(Review);refreshPreview();}
+    chosen=axis;direction->select(axis);autoCrop->setChecked(cropReverse);
+    if(completed) {updateState(Review);refreshPreview();}
     else request();
 }
 void ScrollPage::request() {
@@ -126,7 +280,7 @@ void ScrollPage::request() {
 void ScrollPage::prepare(QImage frame) {
     if(state!=Requesting) return;
     if(window()->isMinimized()) window()->showNormal();
-    if(frame.isNull() || frame.width()<24 || frame.height()<48)
+    if(frame.isNull() || qMin(frame.width(),frame.height())<24 || qMax(frame.width(),frame.height())<48)
         return interrupted("画面不可用或尺寸过小。");
     frame.setDevicePixelRatio(1);
     first=frame;frameSize=frame.size();
@@ -142,11 +296,12 @@ void ScrollPage::changeCrop(QRect area) {
     w->setRange(1,frameSize.width()-area.x());h->setRange(1,frameSize.height()-area.y());
     x->setValue(area.x());y->setValue(area.y());w->setValue(area.width());h->setValue(area.height());
     summary->setText(QString("%1 × %2 px").arg(area.width()).arg(area.height()));
-    bool ok=area.width()>=24 && area.height()>=48 && area.height()<=32000 &&
-            qint64(area.width())*area.height()<=90000000;
+    bool ok=chosen.span(area.size())>=24 && chosen.length(area.size())>=48 && chosen.fits(area.size());
     primary->setEnabled(ok);
-    message->setText(!ok?"选区至少为 24 × 48 px，且不能超过长图上限。":
-        !finalImage.isNull()?"开始新拼接会替换上一次自动拼接的结果。":"按原图像素输出，可输入坐标和尺寸微调。");
+    message->setText(!ok?(chosen.horizontal()?"横向选区至少为 48 × 24 px，且不能超过长图上限。":
+        "纵向选区至少为 24 × 48 px，且不能超过长图上限。"):
+        completed?"开始新拼接会替换上一次自动拼接的结果。":
+        chosen.horizontal()?"向右滚动时，请避开底部滚动条。":"按原图像素输出，可输入坐标和尺寸微调。");
 }
 void ScrollPage::release() {
     timer.stop();
@@ -159,7 +314,7 @@ void ScrollPage::release() {
 void ScrollPage::leave() {release();state=Dormant;}
 void ScrollPage::returnToManual() {
     release();
-    if(!finalImage.isNull() && state!=Review) {
+    if(completed && state!=Review) {
         updateState(Review);refreshPreview();return;
     }
     state=Dormant;
@@ -173,7 +328,7 @@ void ScrollPage::interrupted(QString reason) {
         return;
     }
     release();
-    if(!finalImage.isNull()) {updateState(Review);refreshPreview();}
+    if(completed) {updateState(Review);refreshPreview();}
     else if(reason.isEmpty()) {returnToManual();return;}
     else updateState(Dormant);
     if(window()->isMinimized()) window()->showNormal();
@@ -181,9 +336,9 @@ void ScrollPage::interrupted(QString reason) {
 }
 void ScrollPage::start() {
     if(state==Selecting) {
-        join={};finalImage={};scrollWarning.clear();
+        join=ScrollJoin(chosen,autoCrop->isChecked());completed=false;scrollWarning.clear();
         picker->reset({});first={};
-        image->setText("等待画面稳定…");image->adjustSize();
+        image->display({},chosen);
     }
     join.clearPending();previousKey=0;repeated=false;
     updateState(Live);
@@ -203,7 +358,7 @@ void ScrollPage::stop() {
         if(window()->isMinimized()) window()->showNormal();
         return;
     }
-    finalImage=join.image();
+    completed=true;
     updateState(Review);refreshPreview();
     if(window()->isMinimized()) window()->showNormal();
 }
@@ -220,21 +375,28 @@ void ScrollPage::sample() {
     repeated=previousKey==frame.cacheKey();
     previousKey=frame.cacheKey();
     auto selected=crop==frame.rect()?frame:frame.copy(crop);
+    const bool across=join.orientation().horizontal();
     switch(join.observe(selected)) {
     case ScrollJoin::Waiting:case ScrollJoin::Duplicate:break;
     case ScrollJoin::First:
-        message->setText("首屏已就绪，可以开始向下滚动。");refreshPreview();break;
+        message->setText(across?"首屏已就绪，可以开始向右滚动。":"首屏已就绪，可以开始向下滚动。");refreshPreview();break;
     case ScrollJoin::Appended:
         scrollWarning.clear();
-        message->setText(QString("已接上 %1 行，继续向下滚动。").arg(join.lastDelta()));refreshPreview();break;
+        message->setText(QString(across?"已接上 %1 列，继续向右滚动。":"已接上 %1 行，继续向下滚动。").arg(join.lastDelta()));
+        refreshPreview();break;
     case ScrollJoin::Uncertain:
-        scrollWarning="未接上最后一屏。重叠不足或内容重复，请向上回滚一些再停住。";
+        scrollWarning=across?"未接上最后一屏。重叠不足或内容重复，请向左回滚一些再停住。":
+            "未接上最后一屏。重叠不足或内容重复，请向上回滚一些再停住。";
         message->setText(scrollWarning);
-        emit statusChanged("未接上最后一屏 · 请向上回滚");
+        emit statusChanged(across?"未接上最后一屏 · 请向左回滚":"未接上最后一屏 · 请向上回滚");
         break;
     case ScrollJoin::Reverse:
         scrollWarning.clear();
-        message->setText("正在回滚，已保留原图。请继续向下滚动。");break;
+        message->setText(across?"正在回滚，已保留原图。请继续向右滚动。":"正在回滚，已保留原图。请继续向下滚动。");break;
+    case ScrollJoin::Cropped:
+        scrollWarning.clear();
+        message->setText(across?"已回滚到当前位置，右侧多余内容已裁剪。":"已回滚到当前位置，下方多余内容已裁剪。");
+        refreshPreview();break;
     case ScrollJoin::Limit:
         interrupted("接近长图上限，已保留当前结果。");break;
     case ScrollJoin::Resized:
@@ -246,6 +408,8 @@ void ScrollPage::updateState(State next) {
     bool selecting=state==Selecting;
     view->setCurrentIndex(selecting?1:inProgress() || state==Review?2:0);
     geometryBox->setVisible(selecting);
+    directionBox->setVisible(selecting);
+    autoCrop->setVisible(selecting);
     minimize->setVisible(selecting || state==Paused);
     primary->setVisible(selecting || inProgress());
     primary->setEnabled(true);
@@ -268,7 +432,9 @@ void ScrollPage::updateState(State next) {
         break;
     case Live:
         badge->setText("拼接中");primary->setText("暂停拼接");primary->setIcon(glyph(Pause,Qt::white));
-        help->setText("向下滚动，每屏停留片刻并保留约三分之一的内容。窗口请移出选区。");
+        help->setText(join.orientation().horizontal()?
+            "向右滚动或拖动横向滚动条。每屏停留片刻，保留约三分之一的内容。":
+            "向下滚动，每屏停留片刻并保留约三分之一的内容。窗口请移出选区。");
         message->setText("正在等待画面稳定…");
         break;
     case Paused:
@@ -293,12 +459,5 @@ void ScrollPage::refreshPreview() {
     if(!join.sections()) return;
     summary->setText(QString("%1 段   ·   %2 × %3 px").arg(join.sections()).arg(join.width()).arg(join.height()));
     emit statusChanged(badge->text()+"  "+summary->text());
-    // Keep a small tail preview while scrolling, even on very tall pages.
-    auto sourceImage=state==Review?finalImage:join.image(qMax(480,qMin(1500,join.width()*2)));
-    if(sourceImage.isNull()) {message->setText("内存不足，请撤销末段后再试。");return;}
-    int width=qMax(180,scroll->viewport()->width()-16);
-    auto scaled=sourceImage.scaled(QSize(qMin(width,sourceImage.width()),30000),
-        Qt::KeepAspectRatio,Qt::SmoothTransformation);
-    image->setPixmap(QPixmap::fromImage(scaled));image->resize(scaled.size());
-    QTimer::singleShot(0,this,[this]{scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());});
+    image->display(join.size(),join.orientation());
 }

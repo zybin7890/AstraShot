@@ -10,13 +10,15 @@ using Rows=QList<Row>;
 
 // Sample separate strips so that an animated cursor or a scrollbar along the
 // edge cannot decide a match alone. Repeated lines are not used as anchors.
-Rows signatures(const QImage &im) {
-    Rows rows(im.height());
-    const int left=im.width()/64, span=im.width()-left-im.width()/24;
-    int xs[96];
-    for(int i=0;i<96;++i) xs[i]=left+(2*i+1)*span/192;
-    for(int y=0;y<im.height();++y) {
-        auto p=reinterpret_cast<const QRgb*>(im.constScanLine(y));
+Rows signatures(const QImage &im,StitchAxis axis) {
+    Rows rows(axis.length(im.size()));
+    const int wide=axis.span(im.size()),left=wide/64,span=wide-left-wide/24;
+    const qsizetype stride=im.bytesPerLine()/4;
+    auto base=reinterpret_cast<const QRgb*>(im.constBits());
+    qsizetype xs[96];
+    for(int i=0;i<96;++i) xs[i]=(left+(2*i+1)*span/192)*(axis.horizontal()?stride:1);
+    for(int y=0;y<rows.size();++y) {
+        auto p=base+y*(axis.horizontal()?1:stride);
         for(int band=0;band<4;++band) {
             quint32 hash=2166136261u;
             for(int x=band*24;x<(band+1)*24;++x) hash=(hash^(p[xs[x]]&0xffffffu))*16777619u;
@@ -45,9 +47,9 @@ bool stable(const QImage &a,const QImage &b) {
 }
 
 struct Motion {int delta=0,cut=0;};
-Motion locate(const QImage &before,const QImage &after,int from) {
-    const auto a=signatures(before),b=signatures(after);
-    const int h=before.height();
+Motion locate(const QImage &before,const QImage &after,int from,StitchAxis axis) {
+    const auto a=signatures(before,axis),b=signatures(after,axis);
+    const int h=axis.length(before.size());
     int top=0,end=h;
     while(top<end && a[top]==b[top]) ++top;
     while(end>top && a[end-1]==b[end-1]) --end;
@@ -96,17 +98,21 @@ Motion locate(const QImage &before,const QImage &after,int from) {
             ++count;
         }
         if(count<6 || first<0 || final-first<qMax(8,minimum/3) || miss>qMax(2,count/10)) continue;
-        // Retain the old frame above a verified line in the moving body and
-        // the new one below it. Fixed top/bottom chrome then occurs only once.
+        // Keep the old frame up to a verified line in the moving body and
+        // the new one from there. Fixed edge panels then occur only once.
         int middle=(first+final)/2;
         int cut=-1;
         for(int distance=0;distance<=final-first && cut<0;++distance) {
             for(int y:{middle-distance,middle+distance}) {
                 if(y<first || y>final || (d>0 && y+d<from) || prior[y+shift]!=next[y]) continue;
-                auto p=(d>0?before:after).constScanLine(y+shift);
-                auto q=(d>0?after:before).constScanLine(y);
-                int margin=before.width()/24;
-                if(std::memcmp(p+4*margin,q+4*margin,(before.width()-2*margin)*4)==0) {cut=y;break;}
+                const auto &u=d>0?before:after,&v=d>0?after:before;
+                const int span=axis.span(before.size()),margin=span/24;
+                if(axis.horizontal()) {
+                    int j=margin;
+                    while(j<span-margin && std::memcmp(u.constScanLine(j)+4*(y+shift),v.constScanLine(j)+4*y,4)==0) ++j;
+                    if(j==span-margin) {cut=y;break;}
+                } else if(std::memcmp(u.constScanLine(y+shift)+4*margin,v.constScanLine(y)+4*margin,
+                                      size_t(span-2*margin)*4)==0) {cut=y;break;}
             }
         }
         if(cut<0) continue;
@@ -119,10 +125,11 @@ Motion locate(const QImage &before,const QImage &after,int from) {
 
 void ScrollJoin::clearPending() {pending={};settled=false;}
 ScrollJoin::Result ScrollJoin::observe(const QImage &frame) {
-    if(frame.isNull() || frame.width()<24 || frame.height()<48 ||
-       (!last.isNull() && frame.size()!=last.size())) return Resized;
-    if(frame.height()>32000 || qint64(frame.width())*frame.height()>90000000) return Limit;
+    if(frame.isNull() || axis.span(frame.size())<24 || axis.length(frame.size())<48 ||
+       (!bands.isEmpty() && frame.size()!=bands.last().source.size())) return Resized;
+    if(!axis.fits(frame.size())) return Limit;
     auto page=frame.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if(page.isNull()) return Limit;
     if(page.devicePixelRatio()!=1) page.setDevicePixelRatio(1);
     if(pending.isNull() || !stable(pending,page)) {
         pending=page;settled=false;
@@ -133,47 +140,70 @@ ScrollJoin::Result ScrollJoin::observe(const QImage &frame) {
     return accept(page);
 }
 ScrollJoin::Result ScrollJoin::accept(QImage next) {
-    if(last.isNull()) {
-        last=next;rows=last.height();return First;
+    if(bands.isEmpty()) {
+        bands.append({next});extent=axis.length(next.size());return First;
     }
+    const auto &last=bands.constLast().source;
+    const int from=bands.constLast().skip;
     if(stable(last,next)) return Duplicate;
-    auto match=locate(last,next,from);
-    if(match.delta<0) return Reverse;
+    auto match=locate(last,next,from,axis);
+    if(match.delta<0) return autoCrop?rewind(next,-match.delta):Reverse;
     if(!match.delta || match.cut+match.delta<from) return Uncertain;
-    int total=rows+match.delta;
-    if(total>32000 || qint64(width())*total>90000000) return Limit;
+    int total=extent+match.delta;
+    if(!axis.fits(axis.size(total,axis.span(last.size())))) return Limit;
     int add=match.cut+match.delta-from;
-    auto strip=add?last.copy(0,from,width(),add):QImage();
+    auto strip=add?last.copy(axis.band(from,add,axis.span(last.size()))):QImage();
     if(add && strip.isNull()) return Limit;
-    strips<<strip;
-    history.append({last,from,match.delta});
     const int limit=qBound(1,int((48LL*1024*1024)/last.sizeInBytes()),32);
+    history.append({bands.constLast(),match.delta});
     while(history.size()>limit) history.removeFirst();
-    from=match.cut;rows=total;last=next;
+    bands.last()={strip};
+    bands.append({next,match.cut});
+    extent=total;
     return Appended;
+}
+ScrollJoin::Result ScrollJoin::rewind(const QImage &next,int distance) {
+    // Re-verify against the retained earlier viewport, not just the last
+    // seam. Never discard unverified leading content or duplicate fixed bars.
+    int covered=0;
+    for(int i=int(history.size())-1;i>=0;--i) {
+        const auto &state=history.at(i);
+        covered+=state.delta;
+        if(covered<distance) continue;
+        const auto &base=state.previous;
+        Motion join;
+        QImage strip;
+        if(covered==distance) {
+            if(!stable(base.source,next)) return Reverse;
+        } else {
+            join=locate(base.source,next,base.skip,axis);
+            if(join.delta!=covered-distance) return Reverse;
+            const int count=join.cut+join.delta-base.skip;
+            if(count<0) return Reverse;
+            if(count) {
+                strip=base.source.copy(axis.band(base.skip,count,axis.span(base.source.size())));
+                if(strip.isNull()) return Limit;
+            }
+        }
+        const int retained=int(bands.size()-history.size())+i;
+        bands.resize(retained);
+        if(join.delta) {
+            bands.last()={strip};
+            bands.append({next,join.cut});
+            history[i].delta=join.delta;
+        } else bands.last()=base;
+        history.resize(i+(join.delta?1:0));
+        extent-=distance;
+        return Cropped;
+    }
+    return Reverse;
 }
 bool ScrollJoin::undo() {
     if(history.isEmpty()) return false;
     auto state=history.takeLast();
-    last=state.previous;from=state.from;rows-=state.delta;
-    strips.removeLast();
+    bands.removeLast();
+    bands.last()=state.previous;
+    extent-=state.delta;
     clearPending();
     return true;
-}
-QImage ScrollJoin::image(int maxRows) const {
-    if(last.isNull()) return {};
-    int n=maxRows>0?qMin(rows,maxRows):rows;
-    QImage out(width(),n,QImage::Format_ARGB32_Premultiplied);
-    if(out.isNull()) return {};
-    int remaining=n;
-    auto place=[&](const QImage &source,int start) {
-        int take=qMin(remaining,source.height()-start);
-        if(take<=0) return;
-        remaining-=take;
-        std::memcpy(out.scanLine(remaining),source.constScanLine(source.height()-take),
-                    size_t(take)*out.bytesPerLine());
-    };
-    place(last,from);
-    for(int i=int(strips.size())-1;i>=0 && remaining>0;--i) place(strips.at(i),0);
-    return out;
 }

@@ -24,8 +24,30 @@ struct Mark {
     void translate(QPointF d);
 };
 QImage renderArea(const QImage &image,QRect rect,const QList<Mark> &marks);
-int overlapRows(const QImage &upper,const QImage &lower);
+// Positions are along the scroll axis. A band owns its source by implicit
+// sharing, so a preview never needs a second, flattened copy of the image.
+struct StitchAxis {
+    Qt::Orientation direction=Qt::Vertical;
+    bool horizontal() const {return direction==Qt::Horizontal;}
+    int length(QSize size) const {return horizontal()?size.width():size.height();}
+    int span(QSize size) const {return horizontal()?size.height():size.width();}
+    QSize size(int length,int span) const {return horizontal()?QSize(length,span):QSize(span,length);}
+    QPoint offset(int pos) const {return horizontal()?QPoint(pos,0):QPoint(0,pos);}
+    QRect band(int pos,int count,int span) const {return {offset(pos),size(count,span)};}
+    bool fits(QSize size) const {
+        return !size.isEmpty() && length(size)<=32000 && qint64(size.width())*size.height()<=90000000;
+    }
+};
+struct StitchBand {
+    QImage source;
+    int skip=0;
+    int length(StitchAxis axis) const {return axis.length(source.size())-skip;}
+};
+int overlapRows(const QImage &upper,const QImage &lower,StitchAxis axis={});
 QImage stitch(const QImage &upper,const QImage &lower,int overlap);
+void paintStitch(QPainter &p,const QList<StitchBand> &bands,StitchAxis axis,QSize canvas,
+                 int begin,int end);
+QImage stitch(const QList<StitchBand> &bands,StitchAxis axis,QSize canvas,int tail=0);
 QImage loadPicture(const QString &file);
 bool writePicture(const QImage &image, const QString &file, QString &error);
 QString historyDir();

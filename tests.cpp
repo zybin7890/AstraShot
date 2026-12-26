@@ -4,6 +4,8 @@
 #include <QSpinBox>
 #include <QLineEdit>
 #include <QCheckBox>
+#include <QScrollArea>
+#include <QScrollBar>
 #include "recorder.h"
 #include "video.h"
 #include <QComboBox>
@@ -119,6 +121,50 @@ public:
         QImage full(640,530,QImage::Format_ARGB32_Premultiplied);
         full.fill(QColor("#8b9da6"));
         QPainter p(&full);p.drawImage(31,24,page(offset));p.end();return full;
+    }
+};
+class WideFixture {
+public:
+    static constexpr int Height=300,View=520,Leading=94,Trailing=26;
+    const QRect selection{19,25,Leading+View+Trailing,Height};
+    QImage paper{2100,Height,QImage::Format_ARGB32_Premultiplied};
+    WideFixture() {
+        paper.fill(QColor("#fcfdfd"));
+        QPainter p(&paper);
+        p.setRenderHint(QPainter::Antialiasing);
+        QFont font=qApp->font();font.setPixelSize(15);font.setBold(true);p.setFont(font);
+        QStringList names={"迎风坡","朝霞营地","杉林桥","北山","湖边木屋","山海栈道","白石谷","山麓车站"};
+        for(int x=0,i=0;x<paper.width();x+=168,++i) {
+            p.fillRect(x,0,168,55,QColor("#e5f5f2"));
+            p.setPen(QColor("#155d65"));
+            p.drawText(x+18,34,QString("12 月 %1 日").arg(i+10));
+            p.setPen(QColor("#dce8e7"));p.drawLine(x,0,x,Height);
+            for(int y:{112,169,226}) p.drawLine(x,y,x+168,y);
+            const int y=69+57*(i%3);
+            p.setPen(Qt::NoPen);p.setBrush(QColor::fromHsv((i*29+165)%360,123,178));
+            p.drawRoundedRect(x+10,y,112+13*(i%4),31,9,9);
+            p.setPen(Qt::white);p.drawText(x+24,y+21,names[i%names.size()]);
+        }
+        QPolygonF profile;
+        for(int x=0;x<paper.width();++x)
+            profile<<QPointF(x,261+16*qSin(x*.047)+10*qCos(x*.013));
+        p.setPen(QPen(QColor("#38a89a"),3));p.drawPolyline(profile);
+    }
+    QImage page(int offset,int visible=View) const {
+        QImage out(Leading+visible+Trailing,Height,QImage::Format_ARGB32_Premultiplied);
+        out.fill(QColor("#145863"));
+        QPainter p(&out);
+        p.setPen(Qt::white);
+        int y=34;
+        for(QString name:{"行程规划","上午","下午","傍晚","海拔"}) {p.drawText(16,y,name);y+=57;}
+        p.drawImage({Leading,0},paper,QRect(offset,0,visible,Height));
+        p.fillRect(Leading+visible,0,Trailing,Height,QColor("#d9f4ee"));
+        p.end();return out;
+    }
+    QImage screen(int offset) const {
+        QImage full(680,350,QImage::Format_ARGB32_Premultiplied);
+        full.fill(QColor("#8b9da6"));
+        QPainter p(&full);p.drawImage(selection.topLeft(),page(offset));p.end();return full;
     }
 };
 QPushButton *visibleAction(QWidget &root,const QString &text) {
@@ -462,6 +508,132 @@ private slots:
         preview.append(page.copy(0,320,960,320));
         preview.show();view(preview,"stitch");
     }
+    void horizontalStitching() {
+        QImage pattern(1100,200,QImage::Format_ARGB32_Premultiplied);
+        QRandomGenerator rng(4523);
+        for(int y=0;y<pattern.height();++y) for(int x=0;x<pattern.width();++x)
+            pattern.setPixel(x,y,qPremultiply(rng.generate()|0x60000000));
+        const auto first=pattern.copy(0,0,520,200);
+        LongWindow panel(first,QRect(404,0,696,200),pattern.size());
+        panel.show();
+        auto across=panel.findChild<QPushButton*>("manualHorizontal");
+        auto down=panel.findChild<QPushButton*>("manualVertical");
+        auto overlap=panel.findChild<QSpinBox*>("manualOverlap");
+        auto crop=panel.findChild<QCheckBox*>("manualAutoCrop");
+        auto undo=visibleAction(panel,"移除末段");
+        QVERIFY(across && down && down->isChecked() && overlap && crop && undo);
+        QTest::mouseClick(across,Qt::LeftButton);
+        panel.captured(pattern);
+        QCOMPARE(overlap->value(),116);
+        QCOMPARE(panel.result(),pattern);
+        auto less=findButton(panel,"减少重叠"),more=findButton(panel,"增加重叠");
+        QVERIFY(less && more);
+        QTest::mouseClick(less,Qt::LeftButton);
+        QCOMPARE(panel.result().width(),1101);
+        QTest::mouseClick(more,Qt::LeftButton);
+        QCOMPARE(panel.result(),pattern);
+        QVERIFY(!down->isEnabled());
+        overlap->setValue(94);
+        QCOMPARE(panel.result().size(),QSize(1122,200));
+        undo->click();QCOMPARE(panel.result(),first);
+        QVERIFY(down->isEnabled());
+        panel.append(first.copy(0,0,520,199));
+        QCOMPARE(panel.result(),first);
+        crop->setChecked(false);
+        auto add=[&](int x){
+            auto piece=pattern.copy(x,0,520,200);piece.setDevicePixelRatio(1.5);
+            panel.captured(piece);
+        };
+        add(150);add(340);add(220);
+        QCOMPARE(panel.result(),pattern.copy(0,0,860,200));
+        crop->setChecked(true);
+        add(220);QCOMPARE(panel.result(),pattern.copy(0,0,740,200));
+        add(430);add(98);QCOMPARE(panel.result(),pattern.copy(0,0,618,200));
+        add(280);undo->click();QCOMPARE(panel.result(),pattern.copy(0,0,618,200));
+        add(0);QCOMPARE(panel.result(),first);
+    }
+    void horizontalScrolling() {
+        WideFixture doc;
+        ScrollJoin join({Qt::Horizontal},true);
+        auto accept=[&](const QImage &frame){join.observe(frame);return join.observe(frame);};
+        QCOMPARE(accept(doc.page(0)),ScrollJoin::First);
+        QCOMPARE(join.observe(doc.page(0)),ScrollJoin::Duplicate);
+        for(int x:{1,4,31,141,313,545}) {
+            QCOMPARE(accept(doc.page(x)),ScrollJoin::Appended);
+            const auto expected=doc.page(0,doc.View+x);
+            QCOMPARE(join.image(),expected);
+            QCOMPARE(join.image(115),expected.copy(expected.width()-115,0,115,doc.Height));
+        }
+        QCOMPARE(accept(doc.page(422)),ScrollJoin::Cropped);
+        QCOMPARE(join.image(),doc.page(0,doc.View+422));
+        QCOMPARE(accept(doc.page(141)),ScrollJoin::Cropped);
+        QCOMPARE(join.image(),doc.page(0,doc.View+141));
+        QVERIFY(join.undo());
+        QCOMPARE(join.image(),doc.page(0,doc.View+31));
+        auto shifted=doc.page(92);
+        QPainter p(&shifted);p.drawImage(0,2,doc.page(92));p.end();
+        QCOMPARE(accept(shifted),ScrollJoin::Uncertain);
+        QCOMPARE(accept(doc.page(1470)),ScrollJoin::Uncertain);
+        QCOMPARE(join.image(),doc.page(0,doc.View+31));
+        join=ScrollJoin({Qt::Horizontal});
+        QCOMPARE(accept(doc.page(0)),ScrollJoin::First);
+        QCOMPARE(accept(doc.page(174)),ScrollJoin::Appended);
+        QCOMPARE(accept(doc.page(12)),ScrollJoin::Reverse);
+        QCOMPARE(join.image(),doc.page(0,doc.View+174));
+        QCOMPARE(join.observe(doc.page(0).copy(0,0,410,doc.Height)),ScrollJoin::Resized);
+        QImage repeat(640,250,QImage::Format_RGB32);
+        for(int y=0;y<250;++y) for(int x=0;x<640;++x)
+            repeat.setPixel(x,y,qRgb(x%32*6,y%80,x%32));
+        join=ScrollJoin({Qt::Horizontal});
+        QCOMPARE(accept(repeat.copy(0,0,400,250)),ScrollJoin::First);
+        QCOMPARE(accept(repeat.copy(25,0,400,250)),ScrollJoin::Uncertain);
+        QCOMPARE(join.sections(),1);
+    }
+    void horizontalBudget() {
+        const StitchAxis axis{Qt::Horizontal};
+        ScrollJoin join(axis,true);
+        QCOMPARE(join.observe(QImage(32001,24,QImage::Format_RGB32)),ScrollJoin::Limit);
+        QVERIFY(axis.fits({30000,3000}));
+        QVERIFY(!axis.fits({30000,3001}));
+        QImage paper(2900,768,QImage::Format_ARGB32_Premultiplied);
+        QRandomGenerator rng(601);
+        for(int y=0;y<paper.height();++y) {
+            auto row=reinterpret_cast<QRgb*>(paper.scanLine(y));
+            for(int x=0;x<paper.width();++x) row[x]=rng.generate()|0xff000000;
+        }
+        // Every full viewport is 6 MiB. Keep only the last eight undo steps
+        // and the stitched strips, including the last overlapping viewport.
+        for(int i=0;i<=12;++i) {
+            auto frame=paper.copy(70*i,0,2048,768);
+            QCOMPARE(join.observe(frame),ScrollJoin::Waiting);
+            QCOMPARE(join.observe(frame),i?ScrollJoin::Appended:ScrollJoin::First);
+        }
+        qsizetype bytes=0;
+        for(const auto &part:join.content()) bytes+=part.source.sizeInBytes();
+        QCOMPARE(bytes,(join.width()+join.content().last().skip)*768*4);
+        qInfo()<<"memory: strips including last frame"<<bytes<<"bytes";
+        QCOMPARE(join.image(),paper.copy(0,0,2888,768));
+        auto base=paper.copy(0,0,2048,768);
+        join.observe(base);QCOMPARE(join.observe(base),ScrollJoin::Reverse);
+        QCOMPARE(join.width(),2888);
+        for(int i=0;i<8;++i) QVERIFY(join.undo());
+        QVERIFY(!join.undo());
+        QCOMPARE(join.image(),paper.copy(0,0,2328,768));
+        QImage strip(32000,24,QImage::Format_ARGB32_Premultiplied);
+        for(int y=0;y<24;++y) for(int x=0;x<32000;++x)
+            strip.setPixel(x,y,rng.generate()|0xff000000);
+        LongWindow manual(strip.copy(0,0,31500,24));
+        auto across=manual.findChild<QPushButton*>("manualHorizontal");
+        auto overlap=manual.findChild<QSpinBox*>("manualOverlap");
+        QVERIFY(across && overlap);
+        across->click();
+        manual.append(strip.copy(31100,0,900,24));
+        QCOMPARE(overlap->minimum(),400);
+        overlap->setValue(380);QCOMPARE(overlap->value(),400);
+        QCOMPARE(manual.result(),strip);
+        manual.append(strip.copy(0,0,200,24));
+        QCOMPARE(manual.result(),strip);
+    }
     void stableScrolling() {
         PageFixture doc;
         ScrollJoin join;
@@ -489,6 +661,11 @@ private slots:
         QCOMPARE(join.image(),doc.page(0,PageFixture::View+previous));
         QCOMPARE(accept(doc.page(previous+83)),ScrollJoin::Appended);
         QCOMPARE(join.image(),doc.page(0,PageFixture::View+previous+83));
+        join=ScrollJoin({},true);
+        QCOMPARE(accept(doc.page(0)),ScrollJoin::First);
+        QCOMPARE(accept(doc.page(168)),ScrollJoin::Appended);
+        QCOMPARE(accept(doc.page(94)),ScrollJoin::Cropped);
+        QCOMPARE(join.image(),doc.page(0,PageFixture::View+94));
     }
     void slowScrollHistory() {
         PageFixture doc;
@@ -529,6 +706,87 @@ private slots:
         QCOMPARE(repeat.observe(other),ScrollJoin::Uncertain);
         QCOMPARE(repeat.sections(),1);
     }
+    void horizontalWindow() {
+        WideFixture doc;
+        QImage current=doc.screen(0);
+        int samples=0;
+        LongWindow panel(doc.paper.copy(0,0,720,doc.Height),doc.selection,current.size(),
+                         [&]{++samples;return current;});
+        panel.setAttribute(Qt::WA_DeleteOnClose,false);
+        panel.resize(1060,620);panel.show();
+        auto click=[&](QString name){
+            auto action=visibleAction(panel,name);
+            QVERIFY2(action && action->isEnabled(),qPrintable(name));
+            QTest::mouseClick(action,Qt::LeftButton);
+        };
+        click("横向");
+        panel.append(doc.paper.copy(515,0,700,doc.Height));
+        QCOMPARE(panel.result(),doc.paper.copy(0,0,1215,doc.Height));
+        auto manual=panel.findChild<QScrollArea*>("manualPreview");
+        QVERIFY(manual);
+        auto bar=manual->horizontalScrollBar();
+        QTRY_VERIFY(bar->maximum()>0 && bar->value()>0);
+        QCOMPARE(bar->value(),720-bar->pageStep()/2);
+        view(panel,"horizontal-manual");
+        panel.resize(640,480);
+        QTRY_COMPARE(bar->value(),720-bar->pageStep()/2);
+        view(panel,"horizontal-narrow");
+        QWheelEvent wheel({23,33},{23,33},{},{0,120},Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        const int pos=bar->value();
+        qApp->sendEvent(manual->viewport(),&wheel);
+        QVERIFY(bar->value()<pos);
+        auto crop=panel.findChild<QCheckBox*>("manualAutoCrop");
+        QVERIFY(crop);crop->setChecked(true);
+        click("滚动自动拼接");
+        auto across=panel.findChild<QPushButton*>("scrollHorizontal");
+        auto trim=panel.findChild<QCheckBox*>("scrollAutoCrop");
+        auto minimize=panel.findChild<QCheckBox*>("scrollMinimize");
+        auto width=panel.findChild<QSpinBox*>("crop宽");
+        auto start=visibleAction(panel,"开始拼接");
+        QVERIFY(across && across->isChecked() && trim && trim->isChecked() && minimize && width && start);
+        minimize->setChecked(false);
+        width->setValue(47);QVERIFY(!start->isEnabled());
+        click("纵向");QVERIFY(start->isEnabled());
+        click("横向");QVERIFY(!start->isEnabled());
+        width->setValue(doc.selection.width());QVERIFY(start->isEnabled());
+        view(panel,"horizontal-pick-narrow");
+        panel.resize(1060,620);view(panel,"horizontal-pick");
+        click("开始拼接");
+        QTRY_COMPARE_WITH_TIMEOUT(panel.result(),doc.page(0),1500);
+        for(int x:{112,281,489}) {
+            current=doc.screen(x);
+            QTRY_COMPARE_WITH_TIMEOUT(panel.result().width(),doc.selection.width()+x,1600);
+        }
+        auto live=panel.findChild<QScrollArea*>("scrollPreview");
+        QVERIFY(live);
+        bar=live->horizontalScrollBar();
+        QTRY_VERIFY(bar->maximum()>0 && bar->value()==bar->maximum());
+        view(panel,"horizontal-live");
+        current=doc.screen(332);
+        QTRY_COMPARE_WITH_TIMEOUT(panel.result(),doc.page(0,doc.View+332),1600);
+        click("暂停拼接");int atPause=samples;
+        QTest::qWait(280);QCOMPARE(samples,atPause);
+        click("撤销上次拼接");
+        QCOMPARE(panel.result(),doc.page(0,doc.View+281));
+        current=doc.screen(428);
+        click("继续拼接");
+        const auto expected=doc.page(0,doc.View+428);
+        QTRY_COMPARE_WITH_TIMEOUT(panel.result(),expected,1600);
+        click("停止并预览");
+        QVERIFY(!panel.autoActive());
+        panel.resize(640,480);
+        QTRY_COMPARE(bar->value(),bar->maximum());
+        view(panel,"horizontal-finished");
+        QSignalSpy spy(&panel,&LongWindow::action);
+        click("保存");QCOMPARE(spy.count(),1);
+        auto args=spy.takeFirst();
+        QCOMPARE(args[0].value<Output>(),Output::Save);
+        QString error;
+        QVERIFY(writePicture(args[1].value<QImage>(),"horizontal-output.png",error));
+        QCOMPARE(loadPicture("horizontal-output.png").convertToFormat(expected.format()),expected);
+        click("返回手动模式");QCOMPARE(panel.result(),doc.paper.copy(0,0,1215,doc.Height));
+        click("滚动自动拼接");QCOMPARE(panel.result(),expected);
+    }
     void autoScrollWindow() {
         PageFixture doc;
         int offset=0,samples=0;
@@ -548,7 +806,7 @@ private slots:
         QVERIFY(x);
         x->setValue(32);QCOMPARE(picker->area().x(),32);x->setValue(31);
         view(panel,"scroll-pick");
-        auto minimize=panel.findChild<QCheckBox*>();
+        auto minimize=panel.findChild<QCheckBox*>("scrollMinimize");
         QVERIFY(minimize && minimize->isChecked());
         minimize->setChecked(false);
         click("开始拼接");

@@ -222,22 +222,26 @@ QImage renderArea(const QImage &image,QRect rect,const QList<Mark> &marks) {
     return out;
 }
 
-// Compare compact horizontal signatures first, then verify the winning seam
+// Compare compact line signatures first, then verify the winning seam
 // against a denser sample. Prefer a larger overlap for an equally good match.
-int overlapRows(const QImage &upper,const QImage &lower) {
-    int n=std::min({upper.height(),lower.height(),8192});
-    int width=lower.width();
-    if (width!=upper.width() || n<12 || !width) return 0;
+int overlapRows(const QImage &upper,const QImage &lower,StitchAxis axis) {
+    int n=std::min({axis.length(upper.size()),axis.length(lower.size()),8192});
+    int width=axis.span(lower.size());
+    if (width!=axis.span(upper.size()) || n<12 || !width) return 0;
     auto extract=[&](const QImage &img,int top) {
         QImage bands(40,n,QImage::Format_RGB32);
+        if(bands.isNull()) return bands;
         for(int y=0;y<n;++y) {
             auto row=reinterpret_cast<QRgb*>(bands.scanLine(y));
-            for(int x=0;x<40;++x)
-                row[x]=img.pixel((2*x+1)*width/80,y+top);
+            for(int x=0;x<40;++x) {
+                const int pos=int((2*x+1)*qint64(width)/80);
+                row[x]=axis.horizontal()?img.pixel(y+top,pos):img.pixel(pos,y+top);
+            }
         }
         return bands;
     };
-    auto a=extract(upper,upper.height()-n),b=extract(lower,0);
+    auto a=extract(upper,axis.length(upper.size())-n),b=extract(lower,0);
+    if(a.isNull() || b.isNull()) return 0;
     auto score=[&](int k,int rows) {
         qint64 err=0;
         for(int i=0;i<rows;++i) {
@@ -266,13 +270,42 @@ QImage stitch(const QImage &upper,const QImage &lower,int overlap) {
     if (upper.width()!=lower.width() || overlap<0 || overlap>qMin(upper.height(),lower.height())) return {};
     qint64 h=qint64(upper.height())+lower.height()-overlap;
     if (h>32000 || h*upper.width()>90000000) return {};
-    QImage result(upper.width(),int(h),QImage::Format_ARGB32_Premultiplied);
+    return stitch({{upper},{lower,overlap}},{},{upper.width(),int(h)});
+}
+
+void paintStitch(QPainter &p,const QList<StitchBand> &bands,StitchAxis axis,QSize canvas,int begin,int end) {
+    int at=axis.length(canvas);
+    const int span=axis.span(canvas);
+    for(auto it=bands.crbegin();it!=bands.crend() && at>begin;++it) {
+        const int start=at-it->length(axis);
+        if(start<end && at>start) {
+            const int first=qMax(begin,start),count=qMin(end,at)-first;
+            p.drawImage(axis.band(first,count,span),it->source,axis.band(it->skip+first-start,count,span));
+        }
+        at=start;
+    }
+}
+
+QImage stitch(const QList<StitchBand> &bands,StitchAxis axis,QSize canvas,int tail) {
+    if(bands.isEmpty() || !axis.fits(canvas)) return {};
+    int remaining=axis.length(canvas);
+    const int span=axis.span(canvas);
+    for(const auto &band:bands) {
+        if(band.skip<0 || band.length(axis)<0 || band.length(axis)>remaining ||
+           (!band.source.isNull() && axis.span(band.source.size())!=span)) return {};
+        remaining-=band.length(axis);
+    }
+    if(remaining) return {};
+    const int end=axis.length(canvas);
+    const int begin=tail>0?qMax(0,end-tail):0;
+    if(!begin && bands.size()==1 && !bands.first().skip && bands.first().source.devicePixelRatio()==1)
+        return bands.first().source;
+    QImage result(axis.size(end-begin,span),QImage::Format_ARGB32_Premultiplied);
     if (result.isNull()) return {};
     QPainter p(&result);
     p.setCompositionMode(QPainter::CompositionMode_Source);
-    p.drawImage(0,0,upper);
-    if (lower.height()>overlap)
-        p.drawImage(QPoint(0,upper.height()),lower,QRect(0,overlap,lower.width(),lower.height()-overlap));
+    p.translate(-axis.offset(begin));
+    paintStitch(p,bands,axis,canvas,begin,end);
     p.end();
     return result;
 }

@@ -7,6 +7,9 @@
 #include <functional>
 #include <QPointer>
 class ScrollPage;
+class StitchPreview;
+class StitchDirection;
+class QCheckBox;
 class QStackedLayout;
 class QProcess;
 
@@ -120,18 +123,23 @@ protected:
 private:
     QStackedLayout *pages=nullptr;
     ScrollPage *automatic=nullptr;
-    QImage joined;
-    QList<QImage> frames;
-    QList<int> seams;
+    StitchAxis axis;
+    QSize canvas;
+    QList<StitchBand> frames;
     QRect region;
     QSize full;
     QScrollArea *scroll;
-    QLabel *preview,*info,*status;
-    QPushButton *undo,*done,*copy,*save;
+    StitchPreview *preview;
+    StitchDirection *direction;
+    QCheckBox *autoCrop;
+    QLabel *info,*status,*directions;
+    QPushButton *undo,*done,*copy,*save,*less,*more;
     QSpinBox *overlap;
     void refresh();
+    void send(bool annotate,Output action=Output::Copy);
+    bool rollback(const QImage &next);
     void import();
 };
 void recognize(QImage image,QWidget *parent=nullptr);
-QStringList selectImages(QWidget *parent,bool many);
+QStringList selectImages(QWidget *parent,bool many,bool horizontal=false);
 bool saveAs(QWidget *parent,const QImage &image,bool quick);

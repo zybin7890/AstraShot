@@ -5,6 +5,7 @@
 #include "capture.h"
 #include <QApplication>
 #include <QBuffer>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDateTime>
@@ -24,10 +25,13 @@
 #include <QToolTip>
 #include <QWindow>
 #include <cmath>
+#include <cstring>
+#include <utility>
 
-QStringList selectImages(QWidget *parent,bool many) {
+QStringList selectImages(QWidget *parent,bool many,bool horizontal) {
     auto filter=QString("图片 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;所有文件 (*)");
-    if (many) return QFileDialog::getOpenFileNames(parent,"按从上到下的顺序选择图片",{},filter);
+    if (many) return QFileDialog::getOpenFileNames(parent,horizontal?
+        "按从左到右的顺序选择图片":"按从上到下的顺序选择图片",{},filter);
     auto path=QFileDialog::getOpenFileName(parent,"打开图片",{},filter);
     return path.isEmpty()?QStringList{}:QStringList{path};
 }
@@ -418,40 +422,57 @@ LongWindow::LongWindow(QImage first,QRect selection,QSize size,std::function<QIm
     layout->setContentsMargins(20,20,20,20);
     layout->setSpacing(20);
     scroll=new QScrollArea;
-    scroll->setAlignment(Qt::AlignHCenter|Qt::AlignTop);
-    scroll->setStyleSheet("QScrollArea{background:#e0e8ee;border-radius:14px;}");
-    preview=label("添加图像后可在这里预览接缝","muted");
-    preview->setAlignment(Qt::AlignCenter);
-    preview->resize(370,360);
-    scroll->setWidget(preview);
+    preview=new StitchPreview(scroll,frames,false);
     layout->addWidget(scroll,1);
-    auto panel=new QWidget;
-    panel->setFixedWidth(258);
-    auto side=new QVBoxLayout(panel);
-    side->setSpacing(10);
-    layout->addWidget(panel);
-    side->addWidget(label("长截图","title"));
+    auto side=stitchControls(layout,267);
+    auto top=new QHBoxLayout;
+    top->addWidget(label("长截图","title"));top->addStretch();
+    direction=new StitchDirection("manual",[this](StitchAxis mode){
+        if(!canvas.isEmpty() && !mode.fits(canvas)) {
+            direction->select(axis);
+            status->setText("所选方向超过 32,000 像素，请先移除原图。");
+            return;
+        }
+        axis=mode;refresh();
+    });
+    top->addWidget(direction);side->addLayout(top);
     info=label("按顺序拼接同宽图片","muted");
     side->addWidget(info);
     side->addWidget(button("滚动自动拼接",Join,"primary",[this]{
         pages->setCurrentWidget(automatic);
-        automatic->enter(region,full);
+        automatic->enter(region,full,axis,autoCrop->isChecked());
     }));
-    auto help=label("自动模式只需选择一次画面，随后自行滚动。也可逐屏采集或添加同宽图片。","muted");
-    help->setWordWrap(true);
-    side->addWidget(help);
+    directions=label("","muted");
+    directions->setWordWrap(true);
+    side->addWidget(directions);
     side->addWidget(button("截下一屏   ·   3 秒",Focus,"",[this]{emit captureNext();}));
     side->addWidget(button("从文件添加",Open,"",[this]{import();}));
+    autoCrop=new QCheckBox("回滚时自动裁剪");
+    autoCrop->setObjectName("manualAutoCrop");
+    autoCrop->setChecked(PixProfile::values().value("Screenshot.Long Screenshot.AutoCrop").toBool());
+    autoCrop->setToolTip("截下一屏时仅裁剪能完整匹配的位置。导入文件不会触发裁剪。");
+    side->addWidget(autoCrop);
     auto row=new QHBoxLayout;
     row->addWidget(label("末段重叠"));
+    row->setSpacing(3);
+    row->addStretch();
     overlap=new QSpinBox;
     overlap->setObjectName("manualOverlap");
+    overlap->setAccessibleName("末段重叠像素");
     overlap->setSuffix(" px");
+    overlap->setAlignment(Qt::AlignCenter);
+    overlap->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    overlap->setFixedWidth(96);
+    less=actionButton(Minus,"减少重叠 1 px",[this]{overlap->stepDown();});
+    more=actionButton(Plus,"增加重叠 1 px",[this]{overlap->stepUp();});
+    less->setAutoRepeat(true);more->setAutoRepeat(true);
+    row->addWidget(less);
     row->addWidget(overlap);
+    row->addWidget(more);
     side->addLayout(row);
     connect(overlap,&QSpinBox::valueChanged,this,[this](int value){
-        if (seams.isEmpty()) return;
-        seams.last()=value;
+        if(frames.size()<2) return;
+        frames.last().skip=value;
         refresh();
     });
     status=label("","muted");status->setWordWrap(true);
@@ -459,21 +480,27 @@ LongWindow::LongWindow(QImage first,QRect selection,QSize size,std::function<QIm
     undo=button("移除末段",Undo,"",[this]{
         if(frames.isEmpty()) return;
         frames.removeLast();
-        if(!seams.isEmpty()) seams.removeLast();
         refresh();
     });
     side->addWidget(undo);
     side->addStretch();
     auto out=new QHBoxLayout;
-    copy=button("复制",Copy,"",[this]{emit action(Output::Copy,joined);});
-    save=button("保存",Save,"",[this]{emit action(Output::Save,joined);});
+    copy=button("复制",Copy,"",[this]{send(false,Output::Copy);});
+    save=button("保存",Save,"",[this]{send(false,Output::Save);});
     out->addWidget(copy);out->addWidget(save);side->addLayout(out);
-    done=button("继续标注",Pen,"primary",[this]{emit edit(joined);close();});
+    done=button("继续标注",Pen,"primary",[this]{send(true);});
     side->addWidget(done);
-    if(!first.isNull()) append(first);else refresh();
+    refresh();
+    if(!first.isNull()) append(first);
 }
 QImage LongWindow::result() const {
-    return pages->currentWidget()==automatic?automatic->result():joined;
+    return pages->currentWidget()==automatic?automatic->result():stitch(frames,axis,canvas);
+}
+void LongWindow::send(bool annotate,Output request) {
+    auto image=result();
+    if(image.isNull()) {status->setText("内存不足，请移除末段后再试。");return;}
+    if(annotate) {emit edit(image);close();}
+    else emit action(request,image);
 }
 bool LongWindow::autoActive() const {return automatic && automatic->inProgress();}
 void LongWindow::finishScroll() {automatic->stop();}
@@ -485,74 +512,122 @@ void LongWindow::changeEvent(QEvent *event) {
 }
 void LongWindow::reject() {automatic->leave();QDialog::reject();}
 void LongWindow::import() {
-    const auto paths=selectImages(this,true);
+    const auto paths=selectImages(this,true,axis.horizontal());
     for (const auto &file:paths) append(loadPicture(file));
 }
 void LongWindow::captured(const QImage &image) {
-    const QImage next=!region.isEmpty() && image.size()==full ? image.copy(region) : image;
-    // Crop a backward scroll only if the whole new viewport already occurs
-    // in the stitched result. Never shorten an ambiguous partial match.
-    if(PixProfile::values().value("Screenshot.Long Screenshot.AutoCrop").toBool() &&
-       frames.size()>=2 && !joined.isNull() && frames.constLast().size()==next.size()) {
-        int match=overlapRows(next,frames.constLast());
-        int back=next.height()-match;
-        int added=next.height()-seams.last();
-        int top=joined.height()-next.height()-back;
-        if(match>0 && back>0 && back<=added && top>=0 &&
-           joined.copy(0,top,next.width(),next.height())==next.convertToFormat(joined.format())) {
-            if(back==added) {
-                frames.removeLast();
-                seams.removeLast();
-            } else {
-                frames.last()=next;
-                seams.last()+=back;
+    auto next=!region.isEmpty() && image.size()==full ? image.copy(region) : image;
+    if(frames.size()>1 && next.size()==frames.constLast().source.size()) {
+        next=next.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if(!next.isNull() && rollback(next)) return;
+    }
+    append(std::move(next));
+}
+bool LongWindow::rollback(const QImage &next) {
+    // Verify every returning pixel against the existing bands without copying
+    // the whole canvas (or even constructing a full-sized comparison frame).
+    const auto &last=frames.constLast();
+    const int match=overlapRows(next,last.source,axis);
+    const int span=axis.span(canvas),length=axis.length(next.size());
+    const int back=length-match,top=axis.length(canvas)-length-back;
+    if(match<=0 || top<0) return false;
+    int start=0;
+    for(const auto &frame:std::as_const(frames)) {
+        int end=start+frame.length(axis);
+        int first=qMax(start,top),count=qMin(end,top+length)-first;
+        if(count>0) {
+            const auto src=axis.band(first-start+frame.skip,count,span);
+            const auto dest=axis.band(first-top,count,span);
+            for(int i=0;i<src.height();++i) {
+                if(std::memcmp(frame.source.constScanLine(src.y()+i)+src.x()*4,
+                               next.constScanLine(dest.y()+i)+dest.x()*4,size_t(src.width())*4)) return false;
             }
-            refresh();
-            status->setText("已按回滚位置裁剪末段。");
-            return;
+        }
+        start=end;
+        if(start>=top+length) break;
+    }
+    if(!back) {status->setText("画面未变化，未重复添加。");return true;}
+    if(!autoCrop->isChecked()) {status->setText("检测到回滚，已保留原图。");return true;}
+    int remove=back,retained=int(frames.size());
+    while(retained>1 && remove>=frames.at(retained-1).length(axis)) {
+        remove-=frames.at(retained-1).length(axis);
+        --retained;
+    }
+    if(remove>0) {
+        const auto &source=frames.at(retained-1);
+        const int keep=source.length(axis)-remove;
+        if(source.source.size()==next.size() && retained>1 &&
+           length-keep<=axis.length(frames.at(retained-2).source.size()))
+            frames[retained-1]={next,length-keep};
+        else {
+            auto prefix=source.source.copy(axis.band(0,source.skip+keep,span));
+            if(prefix.isNull()) {status->setText("内存不足，原图已保留。");return true;}
+            frames[retained-1].source=std::move(prefix);
         }
     }
-    append(next);
+    frames.resize(retained);
+    refresh();
+    status->setText(axis.horizontal()?"已按回滚位置裁剪右侧。":"已按回滚位置裁剪末段。");
+    return true;
 }
 void LongWindow::append(QImage image) {
-    if (image.isNull() || (!frames.isEmpty() && image.width()!=frames.first().width())) {
-        status->setText("无法添加。请确认图片可读取，且各段宽度相同。");return;
+    const int span=axis.span(image.size());
+    if(image.isNull() || (!frames.isEmpty() && span!=axis.span(canvas))) {
+        status->setText(axis.horizontal()?"无法添加。请确认图片可读取，且各段高度相同。":
+            "无法添加。请确认图片可读取，且各段宽度相同。");
+        return;
     }
-    if (!frames.isEmpty()) {
-        int rows=overlapRows(frames.constLast(),image);
-        seams<<rows;
+    // Full manual frames remain adjustable after undo. Bound their storage,
+    // even if most of every new image overlaps an earlier one.
+    qint64 held=0;
+    for(const auto &frame:std::as_const(frames)) held+=frame.source.sizeInBytes();
+    if(!axis.fits(image.size()) || held+qint64(image.width())*image.height()*4>90000000LL*4+48LL*1024*1024) {
+        status->setText("图片过大或保留的原图过多，请移除末段或缩小选区。");
+        return;
     }
-    frames<<image;
+    image=image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    if(image.isNull()) {status->setText("内存不足，原图已保留。");return;}
+    if(image.devicePixelRatio()!=1) image.setDevicePixelRatio(1);
+    const int skip=frames.isEmpty()?0:overlapRows(frames.constLast().source,image,axis);
+    const int length=(frames.isEmpty()?0:axis.length(canvas))+axis.length(image.size())-skip;
+    if(!axis.fits(axis.size(length,span))) {
+        status->setText(axis.horizontal()?"超过 32,000 列或 9,000 万像素，未添加。":
+            "超过 32,000 行或 9,000 万像素，未添加。");
+        return;
+    }
+    frames.append({std::move(image),skip});
     refresh();
 }
 void LongWindow::refresh() {
-    joined=frames.isEmpty()?QImage():frames.constFirst();
-    for(int i=1;i<frames.size();++i) {
-        joined=stitch(joined,frames.at(i),seams[i-1]);
-        if(joined.isNull()) break;
-    }
-    QSignalBlocker blocked(overlap);
-    overlap->setEnabled(!seams.isEmpty());
-    overlap->setMaximum(seams.isEmpty()?0:qMin(frames.last().height(),frames[frames.size()-2].height()));
-    overlap->setValue(seams.isEmpty()?0:seams.last());
-    undo->setEnabled(!frames.isEmpty());
-    for (auto *b:{done,copy,save}) b->setEnabled(!joined.isNull());
-    status->setText("");
-    if (joined.isNull()) {
-        preview->setText("等待图像");
-        info->setText("按顺序拼接同宽图片");
-        if(!frames.isEmpty()) status->setText("长图超过 32,000 行或 9,000 万像素，请移除末段或减小选区。");
+    const bool several=frames.size()>1;
+    direction->setEnabled(!several);
+    directions->setText(axis.horizontal()?"向右滚动，或从左到右添加同高图片。":
+        "向下滚动，或从上到下添加同宽图片。");
+    int length=0;
+    for(const auto &part:std::as_const(frames)) length+=part.length(axis);
+    const int span=frames.isEmpty()?0:axis.span(frames.constFirst().source.size());
+    canvas=frames.isEmpty()?QSize():axis.size(length,span);
+    const QSignalBlocker blocked(overlap);
+    overlap->setEnabled(several);
+    const auto skip=several?frames.constLast().skip:0;
+    const int maxLength=span?qMin(32000,90000000/span):0;
+    const int maximum=several?qMin(axis.length(frames.constLast().source.size()),
+                                 axis.length(frames.at(frames.size()-2).source.size())):0;
+    overlap->setRange(qMax(0,length+skip-maxLength),maximum);
+    overlap->setValue(skip);
+    less->setEnabled(several && skip>overlap->minimum());
+    more->setEnabled(several && skip<maximum);
+    for(auto *b:{undo,done,copy,save}) b->setEnabled(!frames.isEmpty());
+    preview->display(canvas,axis);
+    status->clear();
+    if(frames.isEmpty()) {
+        info->setText(axis.horizontal()?"按顺序拼接同高图片":"按顺序拼接同宽图片");
         return;
     }
-    info->setText(QString("%1 段    ·    %2 × %3 px").arg(frames.size()).arg(joined.width()).arg(joined.height()));
-    if(!seams.isEmpty()) {
-        if(seams.last()==0) status->setText("当前为直接拼接，可手动增加重叠。");
-        else if(seams.last()==frames.last().height()) status->setText("末段可能重复，请检查预览。");
-        else status->setText("已合并重叠区域，可调整末段接缝。");
+    info->setText(QString("%1 段    ·    %2 × %3 px").arg(frames.size()).arg(canvas.width()).arg(canvas.height()));
+    if(several) {
+        if(!skip) status->setText("当前为直接拼接，可手动增加重叠。");
+        else if(!frames.constLast().length(axis)) status->setText("末段可能重复，请检查预览。");
+        else status->setText("虚线标出接缝，调整重叠可微调。");
     }
-    auto scaled=joined.scaled(QSize(424,30000),Qt::KeepAspectRatio,Qt::SmoothTransformation);
-    preview->setPixmap(QPixmap::fromImage(scaled));
-    preview->resize(scaled.size());
-    auto seamPos=qRound((joined.height()-frames.last().height()+overlap->value())*double(scaled.height())/joined.height());
-    QTimer::singleShot(0,this,[this,seamPos]{scroll->verticalScrollBar()->setValue(seamPos-scroll->height()/2);});
 }
