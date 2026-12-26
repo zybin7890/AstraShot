@@ -3,4 +3,4 @@
 #include <QString>
 class QWidget;
 
-void translateText(QString source, QWidget *parent);
+void translateText ( QString source, QWidget* parent );

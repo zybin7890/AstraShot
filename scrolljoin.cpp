@@ -1,209 +1,317 @@
 #include "scrolljoin.h"
-#include <QHash>
+
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <QHash>
 
-namespace {
-using Row=std::array<quint32,4>;
-using Rows=QList<Row>;
+namespace
+{
+using Row  = std::array<quint32, 4>;
+using Rows = QList<Row>;
 
 // Sample separate strips so that an animated cursor or a scrollbar along the
 // edge cannot decide a match alone. Repeated lines are not used as anchors.
-Rows signatures(const QImage &im,StitchAxis axis) {
-    Rows rows(axis.length(im.size()));
-    const int wide=axis.span(im.size()),left=wide/64,span=wide-left-wide/24;
-    const qsizetype stride=im.bytesPerLine()/4;
-    auto base=reinterpret_cast<const QRgb*>(im.constBits());
-    qsizetype xs[96];
-    for(int i=0;i<96;++i) xs[i]=(left+(2*i+1)*span/192)*(axis.horizontal()?stride:1);
-    for(int y=0;y<rows.size();++y) {
-        auto p=base+y*(axis.horizontal()?1:stride);
-        for(int band=0;band<4;++band) {
-            quint32 hash=2166136261u;
-            for(int x=band*24;x<(band+1)*24;++x) hash=(hash^(p[xs[x]]&0xffffffu))*16777619u;
-            rows[y][band]=hash;
+Rows signatures ( const QImage& im, StitchAxis axis )
+{
+    Rows            rows ( axis.length ( im.size () ) );
+    const int       wide = axis.span ( im.size () ), left = wide / 64, span = wide - left - wide / 24;
+    const qsizetype stride = im.bytesPerLine () / 4;
+    auto            base   = reinterpret_cast<const QRgb*> ( im.constBits () );
+    qsizetype       xs[ 96 ];
+    for ( int i = 0; i < 96; ++i )
+        xs[ i ] = ( left + ( 2 * i + 1 ) * span / 192 ) * ( axis.horizontal () ? stride : 1 );
+    for ( int y = 0; y < rows.size (); ++y )
+    {
+        auto p = base + y * ( axis.horizontal () ? 1 : stride );
+        for ( int band = 0; band < 4; ++band )
+        {
+            quint32 hash = 2166136261u;
+            for ( int x = band * 24; x < ( band + 1 ) * 24; ++x )
+                hash = ( hash ^ ( p[ xs[ x ] ] & 0xffffffu ) ) * 16777619u;
+            rows[ y ][ band ] = hash;
         }
     }
     return rows;
 }
 
-bool stable(const QImage &a,const QImage &b) {
-    if(a.cacheKey()==b.cacheKey()) return true;
-    if(a.size()!=b.size() || a.format()!=b.format()) return false;
+bool stable ( const QImage& a, const QImage& b )
+{
+    if ( a.cacheKey () == b.cacheKey () )
+        return true;
+    if ( a.size () != b.size () || a.format () != b.format () )
+        return false;
     // A stationary screen usually matches exactly. A small, local cursor
     // change is allowed, but a one-pixel shift on many rows must reset the gate.
-    int affected=0;
-    for(int y=0;y<a.height();++y) {
-        auto p=reinterpret_cast<const QRgb*>(a.constScanLine(y));
-        auto q=reinterpret_cast<const QRgb*>(b.constScanLine(y));
-        if(std::memcmp(p,q,a.width()*4)==0) continue;
-        int changed=0;
-        for(int x=0;x<a.width();x+=qMax(1,a.width()/128))
-            if((p[x]&0xffffff)!=(q[x]&0xffffff) && ++changed>6) return false;
-        if(changed && ++affected>qMin(16,a.height()/24)) return false;
+    int affected = 0;
+    for ( int y = 0; y < a.height (); ++y )
+    {
+        auto p = reinterpret_cast<const QRgb*> ( a.constScanLine ( y ) );
+        auto q = reinterpret_cast<const QRgb*> ( b.constScanLine ( y ) );
+        if ( std::memcmp ( p, q, a.width () * 4 ) == 0 )
+            continue;
+        int changed = 0;
+        for ( int x = 0; x < a.width (); x += qMax ( 1, a.width () / 128 ) )
+            if ( ( p[ x ] & 0xffffff ) != ( q[ x ] & 0xffffff ) && ++changed > 6 )
+                return false;
+        if ( changed && ++affected > qMin ( 16, a.height () / 24 ) )
+            return false;
     }
     return true;
 }
 
-struct Motion {int delta=0,cut=0;};
-Motion locate(const QImage &before,const QImage &after,int from,StitchAxis axis) {
-    const auto a=signatures(before,axis),b=signatures(after,axis);
-    const int h=axis.length(before.size());
-    int top=0,end=h;
-    while(top<end && a[top]==b[top]) ++top;
-    while(end>top && a[end-1]==b[end-1]) --end;
-    if(end-top<24) return {};
-    const int minimum=qMax(20,(end-top)/8);
-    const int reach=end-top-minimum;
-    QList<int> votes(2*h+1,0);
-    QHash<quint32,int> index;
-    index.reserve(end-top);
-    for(int band=0;band<4;++band) {
-        index.clear();
-        for(int y=top;y<end;++y) {
-            if(a[y][band]==b[y][band]) continue;
-            auto key=a[y][band];
-            auto it=index.find(key);
-            if(it==index.end()) index.insert(key,y);
-            else it.value()=-1;
+struct Motion
+{
+    int delta = 0, cut = 0;
+};
+Motion locate ( const QImage& before, const QImage& after, int from, StitchAxis axis )
+{
+    const auto a = signatures ( before, axis ), b = signatures ( after, axis );
+    const int  h   = axis.length ( before.size () );
+    int        top = 0, end = h;
+    while ( top < end && a[ top ] == b[ top ] )
+        ++top;
+    while ( end > top && a[ end - 1 ] == b[ end - 1 ] )
+        --end;
+    if ( end - top < 24 )
+        return {};
+    const int           minimum = qMax ( 20, ( end - top ) / 8 );
+    const int           reach   = end - top - minimum;
+    QList<int>          votes ( 2 * h + 1, 0 );
+    QHash<quint32, int> index;
+    index.reserve ( end - top );
+    for ( int band = 0; band < 4; ++band )
+    {
+        index.clear ();
+        for ( int y = top; y < end; ++y )
+        {
+            if ( a[ y ][ band ] == b[ y ][ band ] )
+                continue;
+            auto key = a[ y ][ band ];
+            auto it  = index.find ( key );
+            if ( it == index.end () )
+                index.insert ( key, y );
+            else
+                it.value () = -1;
         }
-        for(int y=top;y<end;++y) {
-            if(a[y][band]==b[y][band]) continue;
-            int old=index.value(b[y][band],-1);
-            if(old>=0 && qAbs(old-y)<=reach) ++votes[h+old-y];
+        for ( int y = top; y < end; ++y )
+        {
+            if ( a[ y ][ band ] == b[ y ][ band ] )
+                continue;
+            int old = index.value ( b[ y ][ band ], -1 );
+            if ( old >= 0 && qAbs ( old - y ) <= reach )
+                ++votes[ h + old - y ];
         }
     }
     QList<int> candidates;
-    for(int d=-reach;d<=reach;++d)
-        if(d && votes[h+d]>=4) candidates<<d;
-    std::sort(candidates.begin(),candidates.end(),[&](int x,int y){return votes[h+x]>votes[h+y];});
+    for ( int d = -reach; d <= reach; ++d )
+        if ( d && votes[ h + d ] >= 4 )
+            candidates << d;
+    std::sort (
+        candidates.begin (),
+        candidates.end (),
+        [ & ] ( int x, int y )
+        {
+            return votes[ h + x ] > votes[ h + y ];
+        }
+    );
     Motion winner;
     // Check both scroll directions. A reverse match must not be treated as
     // novel content, even when some of the rows happen to repeat.
-    for(int d:candidates.mid(0,12)) {
-        int shift=qAbs(d);
-        const Rows &prior=d>0?a:b,&next=d>0?b:a;
-        int count=0,miss=0,first=-1,final=-1;
-        for(int y=top;y<end-shift;++y) {
-            const auto &p=prior[y+shift],&q=next[y];
-            if(prior[y]==next[y] && prior[y+shift]==next[y+shift]) continue;
-            int errors=0;
-            for(int k=0;k<4;++k) errors+=p[k]!=q[k];
-            miss+=errors;
-            if(errors<2) {
-                if(first<0) first=y;
-                final=y;
+    for ( int d : candidates.mid ( 0, 12 ) )
+    {
+        int         shift = qAbs ( d );
+        const Rows &prior = d > 0 ? a : b, &next = d > 0 ? b : a;
+        int         count = 0, miss = 0, first = -1, final = -1;
+        for ( int y = top; y < end - shift; ++y )
+        {
+            const auto &p = prior[ y + shift ], &q = next[ y ];
+            if ( prior[ y ] == next[ y ] && prior[ y + shift ] == next[ y + shift ] )
+                continue;
+            int errors = 0;
+            for ( int k = 0; k < 4; ++k )
+                errors += p[ k ] != q[ k ];
+            miss += errors;
+            if ( errors < 2 )
+            {
+                if ( first < 0 )
+                    first = y;
+                final = y;
             }
             ++count;
         }
-        if(count<6 || first<0 || final-first<qMax(8,minimum/3) || miss>qMax(2,count/10)) continue;
+        if ( count < 6 || first < 0 || final - first < qMax ( 8, minimum / 3 ) || miss > qMax ( 2, count / 10 ) )
+            continue;
         // Keep the old frame up to a verified line in the moving body and
         // the new one from there. Fixed edge panels then occur only once.
-        int middle=(first+final)/2;
-        int cut=-1;
-        for(int distance=0;distance<=final-first && cut<0;++distance) {
-            for(int y:{middle-distance,middle+distance}) {
-                if(y<first || y>final || (d>0 && y+d<from) || prior[y+shift]!=next[y]) continue;
-                const auto &u=d>0?before:after,&v=d>0?after:before;
-                const int span=axis.span(before.size()),margin=span/24;
-                if(axis.horizontal()) {
-                    int j=margin;
-                    while(j<span-margin && std::memcmp(u.constScanLine(j)+4*(y+shift),v.constScanLine(j)+4*y,4)==0) ++j;
-                    if(j==span-margin) {cut=y;break;}
-                } else if(std::memcmp(u.constScanLine(y+shift)+4*margin,v.constScanLine(y)+4*margin,
-                                      size_t(span-2*margin)*4)==0) {cut=y;break;}
+        int middle = ( first + final ) / 2;
+        int cut    = -1;
+        for ( int distance = 0; distance <= final - first && cut < 0; ++distance )
+        {
+            for ( int y : { middle - distance, middle + distance } )
+            {
+                if ( y < first || y > final || ( d > 0 && y + d < from ) || prior[ y + shift ] != next[ y ] )
+                    continue;
+                const auto &u = d > 0 ? before : after, &v = d > 0 ? after : before;
+                const int   span = axis.span ( before.size () ), margin = span / 24;
+                if ( axis.horizontal () )
+                {
+                    int j = margin;
+                    while (
+                        j < span - margin
+                        && std::memcmp ( u.constScanLine ( j ) + 4 * ( y + shift ), v.constScanLine ( j ) + 4 * y, 4 )
+                               == 0
+                    )
+                        ++j;
+                    if ( j == span - margin )
+                    {
+                        cut = y;
+                        break;
+                    }
+                }
+                else if (
+                    std::memcmp (
+                        u.constScanLine ( y + shift ) + 4 * margin,
+                        v.constScanLine ( y ) + 4 * margin,
+                        size_t ( span - 2 * margin ) * 4
+                    )
+                    == 0
+                )
+                {
+                    cut = y;
+                    break;
+                }
             }
         }
-        if(cut<0) continue;
-        if(winner.delta) return {};
-        winner={d,cut};
+        if ( cut < 0 )
+            continue;
+        if ( winner.delta )
+            return {};
+        winner = { d, cut };
     }
     return winner;
 }
-}
+} // namespace
 
-void ScrollJoin::clearPending() {pending={};settled=false;}
-ScrollJoin::Result ScrollJoin::observe(const QImage &frame) {
-    if(frame.isNull() || axis.span(frame.size())<24 || axis.length(frame.size())<48 ||
-       (!bands.isEmpty() && frame.size()!=bands.last().source.size())) return Resized;
-    if(!axis.fits(frame.size())) return Limit;
-    auto page=frame.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    if(page.isNull()) return Limit;
-    if(page.devicePixelRatio()!=1) page.setDevicePixelRatio(1);
-    if(pending.isNull() || !stable(pending,page)) {
-        pending=page;settled=false;
+void ScrollJoin::clearPending ()
+{
+    pending = {};
+    settled = false;
+}
+ScrollJoin::Result ScrollJoin::observe ( const QImage& frame )
+{
+    if ( frame.isNull () || axis.span ( frame.size () ) < 24 || axis.length ( frame.size () ) < 48
+         || ( !bands.isEmpty () && frame.size () != bands.last ().source.size () ) )
+        return Resized;
+    if ( !axis.fits ( frame.size () ) )
+        return Limit;
+    auto page = frame.convertToFormat ( QImage::Format_ARGB32_Premultiplied );
+    if ( page.isNull () )
+        return Limit;
+    if ( page.devicePixelRatio () != 1 )
+        page.setDevicePixelRatio ( 1 );
+    if ( pending.isNull () || !stable ( pending, page ) )
+    {
+        pending = page;
+        settled = false;
         return Waiting;
     }
-    if(settled) return Duplicate;
-    settled=true;
-    return accept(page);
+    if ( settled )
+        return Duplicate;
+    settled = true;
+    return accept ( page );
 }
-ScrollJoin::Result ScrollJoin::accept(QImage next) {
-    if(bands.isEmpty()) {
-        bands.append({next});extent=axis.length(next.size());return First;
+ScrollJoin::Result ScrollJoin::accept ( QImage next )
+{
+    if ( bands.isEmpty () )
+    {
+        bands.append ( { next } );
+        extent = axis.length ( next.size () );
+        return First;
     }
-    const auto &last=bands.constLast().source;
-    const int from=bands.constLast().skip;
-    if(stable(last,next)) return Duplicate;
-    auto match=locate(last,next,from,axis);
-    if(match.delta<0) return autoCrop?rewind(next,-match.delta):Reverse;
-    if(!match.delta || match.cut+match.delta<from) return Uncertain;
-    int total=extent+match.delta;
-    if(!axis.fits(axis.size(total,axis.span(last.size())))) return Limit;
-    int add=match.cut+match.delta-from;
-    auto strip=add?last.copy(axis.band(from,add,axis.span(last.size()))):QImage();
-    if(add && strip.isNull()) return Limit;
-    const int limit=qBound(1,int((48LL*1024*1024)/last.sizeInBytes()),32);
-    history.append({bands.constLast(),match.delta});
-    while(history.size()>limit) history.removeFirst();
-    bands.last()={strip};
-    bands.append({next,match.cut});
-    extent=total;
+    const auto& last = bands.constLast ().source;
+    const int   from = bands.constLast ().skip;
+    if ( stable ( last, next ) )
+        return Duplicate;
+    auto match = locate ( last, next, from, axis );
+    if ( match.delta < 0 )
+        return autoCrop ? rewind ( next, -match.delta ) : Reverse;
+    if ( !match.delta || match.cut + match.delta < from )
+        return Uncertain;
+    int total = extent + match.delta;
+    if ( !axis.fits ( axis.size ( total, axis.span ( last.size () ) ) ) )
+        return Limit;
+    int  add   = match.cut + match.delta - from;
+    auto strip = add ? last.copy ( axis.band ( from, add, axis.span ( last.size () ) ) ) : QImage ();
+    if ( add && strip.isNull () )
+        return Limit;
+    const int limit = qBound ( 1, int ( ( 48LL * 1024 * 1024 ) / last.sizeInBytes () ), 32 );
+    history.append ( { bands.constLast (), match.delta } );
+    while ( history.size () > limit )
+        history.removeFirst ();
+    bands.last () = { strip };
+    bands.append ( { next, match.cut } );
+    extent = total;
     return Appended;
 }
-ScrollJoin::Result ScrollJoin::rewind(const QImage &next,int distance) {
+ScrollJoin::Result ScrollJoin::rewind ( const QImage& next, int distance )
+{
     // Re-verify against the retained earlier viewport, not just the last
     // seam. Never discard unverified leading content or duplicate fixed bars.
-    int covered=0;
-    for(int i=int(history.size())-1;i>=0;--i) {
-        const auto &state=history.at(i);
-        covered+=state.delta;
-        if(covered<distance) continue;
-        const auto &base=state.previous;
-        Motion join;
-        QImage strip;
-        if(covered==distance) {
-            if(!stable(base.source,next)) return Reverse;
-        } else {
-            join=locate(base.source,next,base.skip,axis);
-            if(join.delta!=covered-distance) return Reverse;
-            const int count=join.cut+join.delta-base.skip;
-            if(count<0) return Reverse;
-            if(count) {
-                strip=base.source.copy(axis.band(base.skip,count,axis.span(base.source.size())));
-                if(strip.isNull()) return Limit;
+    int covered = 0;
+    for ( int i = int ( history.size () ) - 1; i >= 0; --i )
+    {
+        const auto& state = history.at ( i );
+        covered += state.delta;
+        if ( covered < distance )
+            continue;
+        const auto& base = state.previous;
+        Motion      join;
+        QImage      strip;
+        if ( covered == distance )
+        {
+            if ( !stable ( base.source, next ) )
+                return Reverse;
+        }
+        else
+        {
+            join = locate ( base.source, next, base.skip, axis );
+            if ( join.delta != covered - distance )
+                return Reverse;
+            const int count = join.cut + join.delta - base.skip;
+            if ( count < 0 )
+                return Reverse;
+            if ( count )
+            {
+                strip = base.source.copy ( axis.band ( base.skip, count, axis.span ( base.source.size () ) ) );
+                if ( strip.isNull () )
+                    return Limit;
             }
         }
-        const int retained=int(bands.size()-history.size())+i;
-        bands.resize(retained);
-        if(join.delta) {
-            bands.last()={strip};
-            bands.append({next,join.cut});
-            history[i].delta=join.delta;
-        } else bands.last()=base;
-        history.resize(i+(join.delta?1:0));
-        extent-=distance;
+        const int retained = int ( bands.size () - history.size () ) + i;
+        bands.resize ( retained );
+        if ( join.delta )
+        {
+            bands.last () = { strip };
+            bands.append ( { next, join.cut } );
+            history[ i ].delta = join.delta;
+        }
+        else
+            bands.last () = base;
+        history.resize ( i + ( join.delta ? 1 : 0 ) );
+        extent -= distance;
         return Cropped;
     }
     return Reverse;
 }
-bool ScrollJoin::undo() {
-    if(history.isEmpty()) return false;
-    auto state=history.takeLast();
-    bands.removeLast();
-    bands.last()=state.previous;
-    extent-=state.delta;
-    clearPending();
+bool ScrollJoin::undo ()
+{
+    if ( history.isEmpty () )
+        return false;
+    auto state = history.takeLast ();
+    bands.removeLast ();
+    bands.last () = state.previous;
+    extent -= state.delta;
+    clearPending ();
     return true;
 }

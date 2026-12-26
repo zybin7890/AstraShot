@@ -2,18 +2,21 @@
 #pragma once
 #include "pintext.h"
 
-namespace recognition {
+namespace recognition
+{
 using Sheet = QList<QStringList>;
-struct Lines {
+struct Lines
+{
     QList<int> rows, columns;
 };
-struct Input {
+struct Input
+{
     QByteArray png;
-    Lines lines;
+    Lines      lines;
 };
-Input prepare(const QImage &source);
-Sheet assemble(PinWords words, const Lines &lines = {});
-QString tabbed(const Sheet &sheet);
-bool saveWord(const QString &path, const QString &text, QString &error);
-bool saveExcel(const QString &path, const Sheet &sheet, QString &error);
-}
+Input   prepare ( const QImage& source );
+Sheet   assemble ( PinWords words, const Lines& lines = {} );
+QString tabbed ( const Sheet& sheet );
+bool    saveWord ( const QString& path, const QString& text, QString& error );
+bool    saveExcel ( const QString& path, const Sheet& sheet, QString& error );
+} // namespace recognition

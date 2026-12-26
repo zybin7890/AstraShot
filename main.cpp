@@ -1,62 +1,88 @@
-#include "studio.h"
 #include "profile.h"
-#include <QTextStream>
+#include "studio.h"
+
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QFileInfo>
+#include <QTextStream>
 #include <QTimer>
 
-int main(int argc,char **argv) {
-    QApplication app(argc,argv);
-    app.setApplicationName("AstraShot");
-    app.setOrganizationName("Astra");
-    app.setDesktopFileName("astrashot");
-    app.setApplicationVersion(ASTRASHOT_VERSION);
+int main ( int argc, char** argv )
+{
+    QApplication app ( argc, argv );
+    app.setApplicationName ( "AstraShot" );
+    app.setOrganizationName ( "Astra" );
+    app.setDesktopFileName ( "astrashot" );
+    app.setApplicationVersion ( ASTRASHOT_VERSION );
     QCommandLineParser parser;
-    parser.setApplicationDescription("AstraShot  截图、标注与贴图");
-    parser.addHelpOption();
-    parser.addVersionOption();
-    parser.addOptions({{{"c","capture"},"开始截图"},{{"p","pin"},"贴出剪贴板内容"},
-                       {{"s","stitch"},"拼接长截图"},{"history","打开截图历史"},
-                       {"record","打开短录屏"},{"settings","打开设置"},{"tray","启动到托盘"}});
-    parser.addOption({"import-pixpin","导入本地 PixPin 配置并退出","json"});
-    parser.addPositionalArgument("image","打开本地图片","[image]");
-    parser.process(app);
-    if(parser.isSet("import-pixpin")) {
+    parser.setApplicationDescription ( "AstraShot  截图、标注与贴图" );
+    parser.addHelpOption ();
+    parser.addVersionOption ();
+    parser.addOptions (
+        { { { "c", "capture" }, "开始截图" },
+            { { "p", "pin" }, "贴出剪贴板内容" },
+            { { "s", "stitch" }, "拼接长截图" },
+            { "history", "打开截图历史" },
+            { "record", "打开短录屏" },
+            { "settings", "打开设置" },
+            { "tray", "启动到托盘" } }
+    );
+    parser.addOption ( { "import-pixpin", "导入本地 PixPin 配置并退出", "json" } );
+    parser.addPositionalArgument ( "image", "打开本地图片", "[image]" );
+    parser.process ( app );
+    if ( parser.isSet ( "import-pixpin" ) )
+    {
         QString error;
-        if(!PixProfile::importFile(parser.value("import-pixpin"),error)) {
-            QTextStream(stderr)<<error<<Qt::endl;
+        if ( !PixProfile::importFile ( parser.value ( "import-pixpin" ), error ) )
+        {
+            QTextStream ( stderr ) << error << Qt::endl;
             return 2;
         }
-        QTextStream(stdout)<<"Imported "<<PixProfile::values().size()<<" fields: "<<PixProfile::filePath()<<Qt::endl;
+        QTextStream ( stdout ) << "Imported " << PixProfile::values ().size () << " fields: " << PixProfile::filePath ()
+                               << Qt::endl;
         return 0;
     }
-    PixProfile::load();
-    QString command="history";
-    for(const auto &name:parser.optionNames()) command=name;
-    if (parser.isSet("capture")) command="capture";
-    if (parser.isSet("pin")) command="pin";
-    if (parser.isSet("stitch")) command="stitch";
-    const auto files=parser.positionalArguments();
-    if (!files.isEmpty()) command=QFileInfo(files.first()).absoluteFilePath();
+    PixProfile::load ();
+    QString command = "history";
+    for ( const auto& name : parser.optionNames () )
+        command = name;
+    if ( parser.isSet ( "capture" ) )
+        command = "capture";
+    if ( parser.isSet ( "pin" ) )
+        command = "pin";
+    if ( parser.isSet ( "stitch" ) )
+        command = "stitch";
+    const auto files = parser.positionalArguments ();
+    if ( !files.isEmpty () )
+        command = QFileInfo ( files.first () ).absoluteFilePath ();
 #ifdef Q_OS_LINUX
-    const auto name=QStringLiteral("org.astra.AstraShot");
-    auto bus=QDBusConnection::sessionBus();
-    if (bus.isConnected() && !bus.registerService(name)) {
-        auto call=QDBusMessage::createMethodCall(name,"/AstraShot",name,"invoke");
-        call<<command;
-        if(bus.call(call,QDBus::Block,3000).type()==QDBusMessage::ReplyMessage) return 0;
+    const auto name = QStringLiteral ( "org.astra.AstraShot" );
+    auto       bus  = QDBusConnection::sessionBus ();
+    if ( bus.isConnected () && !bus.registerService ( name ) )
+    {
+        auto call = QDBusMessage::createMethodCall ( name, "/AstraShot", name, "invoke" );
+        call << command;
+        if ( bus.call ( call, QDBus::Block, 3000 ).type () == QDBusMessage::ReplyMessage )
+            return 0;
     }
 #endif
-    theme();
-    app.setWindowIcon(glyph(Logo));
-    app.setQuitOnLastWindowClosed(false);
+    theme ();
+    app.setWindowIcon ( glyph ( Logo ) );
+    app.setQuitOnLastWindowClosed ( false );
     Studio studio;
 #ifdef Q_OS_LINUX
-    if(bus.isConnected()) bus.registerObject("/AstraShot",&studio,QDBusConnection::ExportAllSlots);
+    if ( bus.isConnected () )
+        bus.registerObject ( "/AstraShot", &studio, QDBusConnection::ExportAllSlots );
 #endif
-    QTimer::singleShot(0,&studio,[&]{studio.invoke(command);});
-    return app.exec();
+    QTimer::singleShot (
+        0,
+        &studio,
+        [ & ]
+        {
+            studio.invoke ( command );
+        }
+    );
+    return app.exec ();
 }

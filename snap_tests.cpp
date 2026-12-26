@@ -1,5 +1,6 @@
 #include "canvas.h"
 #include "snap.h"
+
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QEnterEvent>
@@ -10,286 +11,408 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-namespace {
-const QRect windowBox(98,72,780,502),panelBox(326,177,499,313),buttonBox(598,387,178,54);
-QImage board() {
-    QImage im(1024,640,QImage::Format_ARGB32_Premultiplied);
-    QPainter p(&im);
-    QLinearGradient wall(0,0,1024,640);
-    wall.setColorAt(0,QColor("#1c344e"));wall.setColorAt(1,QColor("#6ca7af"));
-    p.fillRect(im.rect(),wall);
-    p.setPen(Qt::NoPen);p.setRenderHint(QPainter::Antialiasing);
-    p.setBrush(QColor(12,39,52,61));p.drawRoundedRect(windowBox.translated(0,9),18,18);
-    p.setBrush(QColor("#edf2f4"));p.drawRoundedRect(windowBox,16,16);
-    p.fillRect(98,133,780,1,QColor("#cddbe1"));
-    p.setBrush(QColor("#177c77"));p.drawRoundedRect(126,90,26,26,8,8);
-    auto type=[&p](int x,int y,QString text,int height,QColor color,bool bold=false) {
-        auto f=qApp->font();f.setPixelSize(height);f.setBold(bold);p.setFont(f);
-        p.setPen(color);p.drawText(x,y,text);p.setPen(Qt::NoPen);
+namespace
+{
+const QRect windowBox ( 98, 72, 780, 502 ), panelBox ( 326, 177, 499, 313 ), buttonBox ( 598, 387, 178, 54 );
+QImage      board ()
+{
+    QImage          im ( 1024, 640, QImage::Format_ARGB32_Premultiplied );
+    QPainter        p ( &im );
+    QLinearGradient wall ( 0, 0, 1024, 640 );
+    wall.setColorAt ( 0, QColor ( "#1c344e" ) );
+    wall.setColorAt ( 1, QColor ( "#6ca7af" ) );
+    p.fillRect ( im.rect (), wall );
+    p.setPen ( Qt::NoPen );
+    p.setRenderHint ( QPainter::Antialiasing );
+    p.setBrush ( QColor ( 12, 39, 52, 61 ) );
+    p.drawRoundedRect ( windowBox.translated ( 0, 9 ), 18, 18 );
+    p.setBrush ( QColor ( "#edf2f4" ) );
+    p.drawRoundedRect ( windowBox, 16, 16 );
+    p.fillRect ( 98, 133, 780, 1, QColor ( "#cddbe1" ) );
+    p.setBrush ( QColor ( "#177c77" ) );
+    p.drawRoundedRect ( 126, 90, 26, 26, 8, 8 );
+    auto type = [ &p ] ( int x, int y, QString text, int height, QColor color, bool bold = false )
+    {
+        auto f = qApp->font ();
+        f.setPixelSize ( height );
+        f.setBold ( bold );
+        p.setFont ( f );
+        p.setPen ( color );
+        p.drawText ( x, y, text );
+        p.setPen ( Qt::NoPen );
     };
-    type(162,111,"海岸手记",19,"#1c394b",true);
-    for(int i=0;i<3;++i){p.setBrush(QColor("#91aab3"));p.drawEllipse(783+23*i,99,9,9);}
-    p.setBrush(QColor("#cee7e6"));p.drawRoundedRect(120,177,169,46,10,10);
-    type(138,207,"路线总览",16,"#006658",true);
-    type(138,262,"沿途站点",16,"#557080");
-    type(138,314,"共享清单",16,"#557080");
-    type(138,366,"离线笔记",16,"#557080");
-    p.setBrush(QColor("#ffffff"));p.drawRoundedRect(panelBox,14,14);
-    type(365,229,"第 03 天    /    远足",15,"#007872",true);
-    type(365,282,"北岸灯塔步道",31,"#112e44",true);
-    type(365,323,"沿海崖向东，在日落前抵达灯塔。",16,"#496374");
-    type(365,417,"12.8 km    ·    3 小时",16,"#29485b",true);
-    p.setBrush(QColor("#057c72"));p.drawRoundedRect(buttonBox,11,11);
-    type(650,421,"查看详情",18,Qt::white,true);
-    type(326,538,"已保存至离线地图",14,"#56737e");
+    type ( 162, 111, "海岸手记", 19, "#1c394b", true );
+    for ( int i = 0; i < 3; ++i )
+    {
+        p.setBrush ( QColor ( "#91aab3" ) );
+        p.drawEllipse ( 783 + 23 * i, 99, 9, 9 );
+    }
+    p.setBrush ( QColor ( "#cee7e6" ) );
+    p.drawRoundedRect ( 120, 177, 169, 46, 10, 10 );
+    type ( 138, 207, "路线总览", 16, "#006658", true );
+    type ( 138, 262, "沿途站点", 16, "#557080" );
+    type ( 138, 314, "共享清单", 16, "#557080" );
+    type ( 138, 366, "离线笔记", 16, "#557080" );
+    p.setBrush ( QColor ( "#ffffff" ) );
+    p.drawRoundedRect ( panelBox, 14, 14 );
+    type ( 365, 229, "第 03 天    /    远足", 15, "#007872", true );
+    type ( 365, 282, "北岸灯塔步道", 31, "#112e44", true );
+    type ( 365, 323, "沿海崖向东，在日落前抵达灯塔。", 16, "#496374" );
+    type ( 365, 417, "12.8 km    ·    3 小时", 16, "#29485b", true );
+    p.setBrush ( QColor ( "#057c72" ) );
+    p.drawRoundedRect ( buttonBox, 11, 11 );
+    type ( 650, 421, "查看详情", 18, Qt::white, true );
+    type ( 326, 538, "已保存至离线地图", 14, "#56737e" );
     return im;
 }
-void mouse(Canvas &c,QPointF pos,QEvent::Type type=QEvent::MouseMove,Qt::KeyboardModifiers keys={},bool dragging=false) {
-    auto button=type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton;
-    QMouseEvent e(type,pos,c.mapToGlobal(pos),button,dragging || type==QEvent::MouseButtonPress?Qt::LeftButton:Qt::NoButton,keys);
-    qApp->sendEvent(&c,&e);
+void mouse (
+    Canvas&               c,
+    QPointF               pos,
+    QEvent::Type          type     = QEvent::MouseMove,
+    Qt::KeyboardModifiers keys     = {},
+    bool                  dragging = false
+)
+{
+    auto        button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+    QMouseEvent e (
+        type,
+        pos,
+        c.mapToGlobal ( pos ),
+        button,
+        dragging || type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+        keys
+    );
+    qApp->sendEvent ( &c, &e );
 }
-void capture(Canvas &c,QString name) {
-    auto root=qEnvironmentVariable("ASTRASHOT_SNAP_SHOTS");
-    if(root.isEmpty())return;
-    qApp->processEvents();
-    QImage image(c.size(),QImage::Format_ARGB32_Premultiplied);
-    c.render(&image);QVERIFY(image.save(QDir(root).filePath(name+".png")));
+void capture ( Canvas& c, QString name )
+{
+    auto root = qEnvironmentVariable ( "ASTRASHOT_SNAP_SHOTS" );
+    if ( root.isEmpty () )
+        return;
+    qApp->processEvents ();
+    QImage image ( c.size (), QImage::Format_ARGB32_Premultiplied );
+    c.render ( &image );
+    QVERIFY ( image.save ( QDir ( root ).filePath ( name + ".png" ) ) );
 }
-}
-class Snaps final:public QObject {
+} // namespace
+class Snaps final : public QObject
+{
     Q_OBJECT
 private slots:
-    void nested() {
-        const auto index=SnapIndex::build(board());
-        qInfo()<<index.size()<<index.at({685,412})<<index.at({427,278})<<index.at({245,465});
-        QCOMPARE(index.at({685,412}),QList<QRect>({buttonBox,panelBox,windowBox}));
-        QCOMPARE(index.at({427,278}),QList<QRect>({panelBox,windowBox}));
-        QCOMPARE(index.at({245,465}),QList<QRect>({windowBox}));
-        QVERIFY(index.at({11,22}).isEmpty());
+    void nested ()
+    {
+        const auto index = SnapIndex::build ( board () );
+        qInfo () << index.size () << index.at ( { 685, 412 } ) << index.at ( { 427, 278 } )
+                 << index.at ( { 245, 465 } );
+        QCOMPARE ( index.at ( { 685, 412 } ), QList<QRect> ( { buttonBox, panelBox, windowBox } ) );
+        QCOMPARE ( index.at ( { 427, 278 } ), QList<QRect> ( { panelBox, windowBox } ) );
+        QCOMPARE ( index.at ( { 245, 465 } ), QList<QRect> ( { windowBox } ) );
+        QVERIFY ( index.at ( { 11, 22 } ).isEmpty () );
         // Headings, two adjacent lines of text and button glyphs must not
         // introduce intermediate surfaces anywhere inside the card.
-        for(int y=190;y<480;y+=5)for(int x=340;x<810;x+=5) {
-            QPoint pt(x,y);
-            QCOMPARE(index.at(pt).first(),buttonBox.contains(pt)?buttonBox:panelBox);
+        for ( int y = 190; y < 480; y += 5 )
+            for ( int x = 340; x < 810; x += 5 )
+            {
+                QPoint pt ( x, y );
+                QCOMPARE ( index.at ( pt ).first (), buttonBox.contains ( pt ) ? buttonBox : panelBox );
+            }
+    }
+    void independentSurfaces ()
+    {
+        QImage dark ( 1180, 760, QImage::Format_RGB32 );
+        dark.fill ( QColor ( "#11151a" ) );
+        QPainter    p ( &dark );
+        const QRect window ( 37, 48, 570, 330 ), panel ( 101, 159, 442, 164 );
+        const QRect second ( 700, 142, 360, 474 ), flush ( 0, 560, 384, 116 );
+        p.fillRect ( window, QColor ( "#252c37" ) );
+        p.fillRect ( panel, QColor ( "#333f52" ) );
+        p.fillRect ( second, QColor ( "#c5dada" ) );
+        p.fillRect ( flush, QColor ( "#247974" ) );
+        p.setPen ( Qt::white );
+        p.drawText ( 135, 230, "North Bay    21:06" );
+        p.end ();
+        const auto index = SnapIndex::build ( dark );
+        QCOMPARE ( index.at ( { 170, 220 } ), QList<QRect> ( { panel, window } ) );
+        QCOMPARE ( index.at ( { 728, 455 } ), QList<QRect> ( { second } ) );
+        QCOMPARE ( index.at ( { 12, 607 } ), QList<QRect> ( { flush } ) );
+        QVERIFY ( index.at ( { 635, 318 } ).isEmpty () );
+        QImage outlined ( 768, 480, QImage::Format_RGBA8888 );
+        outlined.fill ( Qt::white );
+        QRect    rim ( 69, 58, 464, 288 );
+        QPainter edge ( &outlined );
+        edge.fillRect ( rim, QColor ( "#677587" ) );
+        edge.fillRect ( rim.adjusted ( 1, 1, -1, -1 ), Qt::white );
+        edge.end ();
+        QCOMPARE ( SnapIndex::build ( outlined ).at ( { 218, 216 } ), QList<QRect> ( { rim } ) );
+    }
+    void noTargets ()
+    {
+        QImage flat ( 820, 520, QImage::Format_RGB32 );
+        flat.fill ( QColor ( "#f4f5f6" ) );
+        QCOMPARE ( SnapIndex::build ( flat ).size (), 0 );
+        QPainter p ( &flat );
+        p.setPen ( QColor ( "#1e3648" ) );
+        for ( int i = 0; i < 18; ++i )
+            p.drawText ( 51, 42 + i * 25, "North Bay  |  A coastal walk by the water.  1  2  3  4  5" );
+        p.end ();
+        QCOMPARE ( SnapIndex::build ( flat ).size (), 0 );
+        QRandomGenerator random ( 43018 );
+        for ( int y = 0; y < flat.height (); ++y )
+        {
+            auto row = reinterpret_cast<QRgb*> ( flat.scanLine ( y ) );
+            for ( int x = 0; x < flat.width (); ++x )
+                row[ x ] = random.generate () | 0xff000000u;
         }
+        QCOMPARE ( SnapIndex::build ( flat ).size (), 0 );
+        flat.fill ( Qt::black );
+        QPainter lines ( &flat );
+        for ( int i = 0; i < 14; ++i )
+            lines.fillRect ( 77, 53 + i * 29, 610, 1, Qt::white );
+        lines.end ();
+        QCOMPARE ( SnapIndex::build ( flat ).size (), 0 );
     }
-    void independentSurfaces() {
-        QImage dark(1180,760,QImage::Format_RGB32);
-        dark.fill(QColor("#11151a"));
-        QPainter p(&dark);
-        const QRect window(37,48,570,330),panel(101,159,442,164);
-        const QRect second(700,142,360,474),flush(0,560,384,116);
-        p.fillRect(window,QColor("#252c37"));p.fillRect(panel,QColor("#333f52"));
-        p.fillRect(second,QColor("#c5dada"));p.fillRect(flush,QColor("#247974"));
-        p.setPen(Qt::white);
-        p.drawText(135,230,"North Bay    21:06");p.end();
-        const auto index=SnapIndex::build(dark);
-        QCOMPARE(index.at({170,220}),QList<QRect>({panel,window}));
-        QCOMPARE(index.at({728,455}),QList<QRect>({second}));
-        QCOMPARE(index.at({12,607}),QList<QRect>({flush}));
-        QVERIFY(index.at({635,318}).isEmpty());
-        QImage outlined(768,480,QImage::Format_RGBA8888);
-        outlined.fill(Qt::white);
-        QRect rim(69,58,464,288);
-        QPainter edge(&outlined);edge.fillRect(rim,QColor("#677587"));
-        edge.fillRect(rim.adjusted(1,1,-1,-1),Qt::white);edge.end();
-        QCOMPARE(SnapIndex::build(outlined).at({218,216}),QList<QRect>({rim}));
-    }
-    void noTargets() {
-        QImage flat(820,520,QImage::Format_RGB32);flat.fill(QColor("#f4f5f6"));
-        QCOMPARE(SnapIndex::build(flat).size(),0);
-        QPainter p(&flat);
-        p.setPen(QColor("#1e3648"));
-        for(int i=0;i<18;++i)p.drawText(51,42+i*25,"North Bay  |  A coastal walk by the water.  1  2  3  4  5");
-        p.end();
-        QCOMPARE(SnapIndex::build(flat).size(),0);
-        QRandomGenerator random(43018);
-        for(int y=0;y<flat.height();++y) {
-            auto row=reinterpret_cast<QRgb*>(flat.scanLine(y));
-            for(int x=0;x<flat.width();++x)row[x]=random.generate()|0xff000000u;
-        }
-        QCOMPARE(SnapIndex::build(flat).size(),0);
-        flat.fill(Qt::black);
-        QPainter lines(&flat);
-        for(int i=0;i<14;++i)lines.fillRect(77,53+i*29,610,1,Qt::white);
-        lines.end();QCOMPARE(SnapIndex::build(flat).size(),0);
-    }
-    void gestures() {
-        auto im=board();
-        Canvas c(im);c.resize(im.size());c.show();qApp->processEvents();
-        mouse(c,{427,278});QTRY_COMPARE(c.preselection(),panelBox);
-        QVERIFY(c.area().isEmpty());QVERIFY(c.result().isNull());
-        capture(c,"after-panel");
-        mouse(c,{685,412});QCOMPARE(c.preselection(),buttonBox);
-        capture(c,"after-button");
-        auto wheel=[&](int step,Qt::KeyboardModifiers keys={}) {
-            QWheelEvent e({685,412},{685,412},{},{0,step},Qt::NoButton,keys,Qt::NoScrollPhase,false);
-            qApp->sendEvent(&c,&e);
+    void gestures ()
+    {
+        auto   im = board ();
+        Canvas c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        mouse ( c, { 427, 278 } );
+        QTRY_COMPARE ( c.preselection (), panelBox );
+        QVERIFY ( c.area ().isEmpty () );
+        QVERIFY ( c.result ().isNull () );
+        capture ( c, "after-panel" );
+        mouse ( c, { 685, 412 } );
+        QCOMPARE ( c.preselection (), buttonBox );
+        capture ( c, "after-button" );
+        auto wheel = [ & ] ( int step, Qt::KeyboardModifiers keys = {} )
+        {
+            QWheelEvent e ( { 685, 412 }, { 685, 412 }, {}, { 0, step }, Qt::NoButton, keys, Qt::NoScrollPhase, false );
+            qApp->sendEvent ( &c, &e );
         };
-        wheel(120,Qt::ControlModifier);
-        QCOMPARE(c.preselection(),buttonBox);
-        QVERIFY(c.toPixel({330,200})!=QPoint(330,200));
-        QTest::keyClick(&c,Qt::Key_0);
-        QCOMPARE(c.toPixel({330,200}),QPoint(330,200));
-        wheel(60);QCOMPARE(c.preselection(),buttonBox);
-        wheel(60);QCOMPARE(c.preselection(),panelBox);
-        mouse(c,{676,408});QCOMPARE(c.preselection(),panelBox);
-        wheel(120);QCOMPARE(c.preselection(),windowBox);
-        capture(c,"after-outer");
-        wheel(-120);QCOMPARE(c.preselection(),panelBox);
-        wheel(-120);QCOMPARE(c.preselection(),buttonBox);
-        QTest::keyClick(&c,Qt::Key_Tab);QCOMPARE(c.preselection(),windowBox);
-        QTest::keyClick(&c,Qt::Key_Tab);QCOMPARE(c.preselection(),buttonBox);
-        QTest::keyPress(&c,Qt::Key_Shift);QVERIFY(c.preselection().isEmpty());
-        QTest::keyRelease(&c,Qt::Key_Shift);QCOMPARE(c.preselection(),buttonBox);
-        mouse(c,{685,412},QEvent::MouseButtonPress);
-        QVERIFY(c.area().isEmpty());
-        mouse(c,{685,412},QEvent::MouseButtonRelease);
-        QCOMPARE(c.area(),buttonBox);QVERIFY(c.preselection().isEmpty());
-        QCOMPARE(c.result(),im.copy(buttonBox));
-        capture(c,"selected-button");
-        mouse(c,{776,414},QEvent::MouseButtonPress);
-        mouse(c,{792,414},QEvent::MouseButtonRelease);
-        QCOMPARE(c.area(),buttonBox.adjusted(0,0,16,0));
-        auto before=c.area();
-        wheel(120);
-        QCOMPARE(c.area(),before);
-        QVERIFY(c.toPixel({330,200})!=QPoint(330,200));
+        wheel ( 120, Qt::ControlModifier );
+        QCOMPARE ( c.preselection (), buttonBox );
+        QVERIFY ( c.toPixel ( { 330, 200 } ) != QPoint ( 330, 200 ) );
+        QTest::keyClick ( &c, Qt::Key_0 );
+        QCOMPARE ( c.toPixel ( { 330, 200 } ), QPoint ( 330, 200 ) );
+        wheel ( 60 );
+        QCOMPARE ( c.preselection (), buttonBox );
+        wheel ( 60 );
+        QCOMPARE ( c.preselection (), panelBox );
+        mouse ( c, { 676, 408 } );
+        QCOMPARE ( c.preselection (), panelBox );
+        wheel ( 120 );
+        QCOMPARE ( c.preselection (), windowBox );
+        capture ( c, "after-outer" );
+        wheel ( -120 );
+        QCOMPARE ( c.preselection (), panelBox );
+        wheel ( -120 );
+        QCOMPARE ( c.preselection (), buttonBox );
+        QTest::keyClick ( &c, Qt::Key_Tab );
+        QCOMPARE ( c.preselection (), windowBox );
+        QTest::keyClick ( &c, Qt::Key_Tab );
+        QCOMPARE ( c.preselection (), buttonBox );
+        QTest::keyPress ( &c, Qt::Key_Shift );
+        QVERIFY ( c.preselection ().isEmpty () );
+        QTest::keyRelease ( &c, Qt::Key_Shift );
+        QCOMPARE ( c.preselection (), buttonBox );
+        mouse ( c, { 685, 412 }, QEvent::MouseButtonPress );
+        QVERIFY ( c.area ().isEmpty () );
+        mouse ( c, { 685, 412 }, QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), buttonBox );
+        QVERIFY ( c.preselection ().isEmpty () );
+        QCOMPARE ( c.result (), im.copy ( buttonBox ) );
+        capture ( c, "selected-button" );
+        mouse ( c, { 776, 414 }, QEvent::MouseButtonPress );
+        mouse ( c, { 792, 414 }, QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), buttonBox.adjusted ( 0, 0, 16, 0 ) );
+        auto before = c.area ();
+        wheel ( 120 );
+        QCOMPARE ( c.area (), before );
+        QVERIFY ( c.toPixel ( { 330, 200 } ) != QPoint ( 330, 200 ) );
     }
-    void resizeAndDoubleClick() {
-        auto im=board();
-        Canvas c(im);c.resize(im.size());c.show();qApp->processEvents();
-        c.setAttribute(Qt::WA_DeleteOnClose,false);
-        QEnterEvent enter({410,261},{410,261},c.mapToGlobal(QPoint(410,261)));
-        qApp->sendEvent(&c,&enter);QTRY_COMPARE(c.preselection(),panelBox);
-        for(int y:{-1,0,1})for(int x:{-1,0,1}) {
-            if(!x && !y)continue;
-            mouse(c,{410,261},QEvent::MouseButtonPress);
-            mouse(c,{410,261},QEvent::MouseButtonRelease);
-            QCOMPARE(c.area(),panelBox);
-            const QRectF box(panelBox);
-            auto pos=box.center()+QPointF(box.width()*x/2.,box.height()*y/2.);
-            mouse(c,pos,QEvent::MouseButtonPress);
-            mouse(c,pos+QPointF(x*8,y*10),QEvent::MouseButtonRelease);
-            const auto resized=panelBox.adjusted(x<0?-8:0,y<0?-10:0,x>0?8:0,y>0?10:0);
-            QCOMPARE(c.area(),resized);
-            QCOMPARE(c.result(),im.copy(resized));
-            QTest::mouseClick(&c,Qt::RightButton,{},QPoint(410,261));
-            QCOMPARE(c.preselection(),panelBox);
+    void resizeAndDoubleClick ()
+    {
+        auto   im = board ();
+        Canvas c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        c.setAttribute ( Qt::WA_DeleteOnClose, false );
+        QEnterEvent enter ( { 410, 261 }, { 410, 261 }, c.mapToGlobal ( QPoint ( 410, 261 ) ) );
+        qApp->sendEvent ( &c, &enter );
+        QTRY_COMPARE ( c.preselection (), panelBox );
+        for ( int y : { -1, 0, 1 } )
+            for ( int x : { -1, 0, 1 } )
+            {
+                if ( !x && !y )
+                    continue;
+                mouse ( c, { 410, 261 }, QEvent::MouseButtonPress );
+                mouse ( c, { 410, 261 }, QEvent::MouseButtonRelease );
+                QCOMPARE ( c.area (), panelBox );
+                const QRectF box ( panelBox );
+                auto         pos = box.center () + QPointF ( box.width () * x / 2., box.height () * y / 2. );
+                mouse ( c, pos, QEvent::MouseButtonPress );
+                mouse ( c, pos + QPointF ( x * 8, y * 10 ), QEvent::MouseButtonRelease );
+                const auto resized =
+                    panelBox.adjusted ( x < 0 ? -8 : 0, y < 0 ? -10 : 0, x > 0 ? 8 : 0, y > 0 ? 10 : 0 );
+                QCOMPARE ( c.area (), resized );
+                QCOMPARE ( c.result (), im.copy ( resized ) );
+                QTest::mouseClick ( &c, Qt::RightButton, {}, QPoint ( 410, 261 ) );
+                QCOMPARE ( c.preselection (), panelBox );
+            }
+        QEvent leave ( QEvent::Leave );
+        qApp->sendEvent ( &c, &leave );
+        QVERIFY ( c.preselection ().isEmpty () );
+        mouse ( c, { 683, 411 } );
+        QCOMPARE ( c.preselection (), buttonBox );
+        QSignalSpy spy ( &c, &Canvas::requested );
+        mouse ( c, { 683, 411 }, QEvent::MouseButtonDblClick );
+        QCOMPARE ( c.area (), buttonBox );
+        QCOMPARE ( spy.count (), 1 );
+        QCOMPARE ( spy.at ( 0 ).first ().value<Output> (), Output::Copy );
+    }
+    void precisionAndCopy ()
+    {
+        auto source = board ();
+        source.setDevicePixelRatio ( 1.5 );
+        Canvas c ( source );
+        c.resize ( 768, 480 );
+        c.show ();
+        qApp->processEvents ();
+        QPointF pos ( 513.75, 309. );
+        mouse ( c, pos );
+        QTRY_COMPARE ( c.preselection (), buttonBox );
+        for ( int i = 0; i < 100; ++i )
+        {
+            mouse ( c, pos + QPointF ( i % 16 - 8, i % 10 - 5 ) );
+            QCOMPARE ( c.preselection (), buttonBox );
         }
-        QEvent leave(QEvent::Leave);qApp->sendEvent(&c,&leave);
-        QVERIFY(c.preselection().isEmpty());
-        mouse(c,{683,411});QCOMPARE(c.preselection(),buttonBox);
-        QSignalSpy spy(&c,&Canvas::requested);
-        mouse(c,{683,411},QEvent::MouseButtonDblClick);
-        QCOMPARE(c.area(),buttonBox);QCOMPARE(spy.count(),1);
-        QCOMPARE(spy.at(0).first().value<Output>(),Output::Copy);
+        mouse ( c, pos, QEvent::MouseButtonPress );
+        mouse ( c, { 281.25, 158.25 }, QEvent::MouseMove, {}, true );
+        mouse ( c, { 281.25, 158.25 }, QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), QRect ( QPoint ( 375, 211 ), QPoint ( 685, 412 ) ) );
+        QCOMPARE ( c.result ().devicePixelRatio (), 1. );
+        QTest::mouseClick ( &c, Qt::RightButton, {}, QPoint ( 514, 309 ) );
+        mouse ( c, pos );
+        QCOMPARE ( c.preselection (), buttonBox );
+        mouse ( c, pos, QEvent::MouseButtonPress );
+        mouse ( c, pos + QPointF ( .75, .75 ), QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), QRect ( 685, 412, 2, 2 ) );
+        QTest::mouseClick ( &c, Qt::RightButton, {}, QPoint ( 514, 309 ) );
+        mouse ( c, pos, QEvent::MouseButtonPress, Qt::ShiftModifier );
+        mouse ( c, pos, QEvent::MouseButtonRelease, Qt::ShiftModifier );
+        QCOMPARE ( c.area (), QRect ( 685, 412, 1, 1 ) );
+        QTest::mouseClick ( &c, Qt::RightButton, {}, QPoint ( 514, 309 ) );
+        QSignalSpy spy ( &c, &Canvas::requested );
+        c.copyOnSelect = true;
+        mouse ( c, pos, QEvent::MouseButtonPress );
+        mouse ( c, pos, QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), buttonBox );
+        QCOMPARE ( spy.count (), 1 );
+        QCOMPARE ( spy.at ( 0 ).first ().value<Output> (), Output::Copy );
     }
-    void precisionAndCopy() {
-        auto source=board();source.setDevicePixelRatio(1.5);
-        Canvas c(source);c.resize(768,480);c.show();qApp->processEvents();
-        QPointF pos(513.75,309.);
-        mouse(c,pos);QTRY_COMPARE(c.preselection(),buttonBox);
-        for(int i=0;i<100;++i) {
-            mouse(c,pos+QPointF(i%16-8,i%10-5));
-            QCOMPARE(c.preselection(),buttonBox);
-        }
-        mouse(c,pos,QEvent::MouseButtonPress);
-        mouse(c,{281.25,158.25},QEvent::MouseMove,{},true);
-        mouse(c,{281.25,158.25},QEvent::MouseButtonRelease);
-        QCOMPARE(c.area(),QRect(QPoint(375,211),QPoint(685,412)));
-        QCOMPARE(c.result().devicePixelRatio(),1.);
-        QTest::mouseClick(&c,Qt::RightButton,{},QPoint(514,309));
-        mouse(c,pos);QCOMPARE(c.preselection(),buttonBox);
-        mouse(c,pos,QEvent::MouseButtonPress);
-        mouse(c,pos+QPointF(.75,.75),QEvent::MouseButtonRelease);
-        QCOMPARE(c.area(),QRect(685,412,2,2));
-        QTest::mouseClick(&c,Qt::RightButton,{},QPoint(514,309));
-        mouse(c,pos,QEvent::MouseButtonPress,Qt::ShiftModifier);
-        mouse(c,pos,QEvent::MouseButtonRelease,Qt::ShiftModifier);
-        QCOMPARE(c.area(),QRect(685,412,1,1));
-        QTest::mouseClick(&c,Qt::RightButton,{},QPoint(514,309));
-        QSignalSpy spy(&c,&Canvas::requested);c.copyOnSelect=true;
-        mouse(c,pos,QEvent::MouseButtonPress);mouse(c,pos,QEvent::MouseButtonRelease);
-        QCOMPARE(c.area(),buttonBox);QCOMPARE(spy.count(),1);
-        QCOMPARE(spy.at(0).first().value<Output>(),Output::Copy);
-    }
-    void hoverPainting() {
-        class PaintCounter:public QObject {
+    void hoverPainting ()
+    {
+        class PaintCounter : public QObject
+        {
         public:
-            int paints=0,partial=0;
-            bool eventFilter(QObject *o,QEvent *e) override {
-                if(e->type()==QEvent::Paint) {
+            int  paints = 0, partial = 0;
+            bool eventFilter ( QObject* o, QEvent* e ) override
+            {
+                if ( e->type () == QEvent::Paint )
+                {
                     ++paints;
-                    if(static_cast<QPaintEvent*>(e)->rect()!=static_cast<QWidget*>(o)->rect())++partial;
+                    if ( static_cast<QPaintEvent*> ( e )->rect () != static_cast<QWidget*> ( o )->rect () )
+                        ++partial;
                 }
                 return false;
             }
         } count;
-        Canvas c(board());c.resize(1024,640);c.show();qApp->processEvents();
-        mouse(c,{423,250});QTRY_COMPARE(c.preselection(),panelBox);
-        qApp->processEvents();c.installEventFilter(&count);
+        Canvas c ( board () );
+        c.resize ( 1024, 640 );
+        c.show ();
+        qApp->processEvents ();
+        mouse ( c, { 423, 250 } );
+        QTRY_COMPARE ( c.preselection (), panelBox );
+        qApp->processEvents ();
+        c.installEventFilter ( &count );
         QList<qint64> times;
         QElapsedTimer clock;
-        for(int i=0;i<160;++i) {
-            clock.start();
-            mouse(c,{double(424+i%130),double(250+i%35)});
-            qApp->processEvents();
-            times<<clock.nsecsElapsed();
-            QCOMPARE(c.preselection(),panelBox);
+        for ( int i = 0; i < 160; ++i )
+        {
+            clock.start ();
+            mouse ( c, { double ( 424 + i % 130 ), double ( 250 + i % 35 ) } );
+            qApp->processEvents ();
+            times << clock.nsecsElapsed ();
+            QCOMPARE ( c.preselection (), panelBox );
         }
-        std::sort(times.begin(),times.end());
-        qInfo().nospace()<<"logical 1024x640 dpr="<<c.devicePixelRatioF()<<" samples="<<times.size()
-            <<" paint_events="<<count.paints<<" partial="<<count.partial
-            <<" input_and_paint_median_ms="<<times[80]/1.e6<<" p95_ms="<<times[151]/1.e6;
-        QVERIFY(count.paints>0);
-        QVERIFY(count.partial>0);
+        std::sort ( times.begin (), times.end () );
+        qInfo ().nospace () << "logical 1024x640 dpr=" << c.devicePixelRatioF () << " samples=" << times.size ()
+                            << " paint_events=" << count.paints << " partial=" << count.partial
+                            << " input_and_paint_median_ms=" << times[ 80 ] / 1.e6 << " p95_ms=" << times[ 151 ] / 1.e6;
+        QVERIFY ( count.paints > 0 );
+        QVERIFY ( count.partial > 0 );
     }
-    void timing() {
-        for(QSize size:{QSize(1920,1080),QSize(3840,2160)}) {
-            QImage desk(size,QImage::Format_RGB32);
-            QPainter p(&desk);
-            QLinearGradient gradient(0,0,size.width(),size.height());
-            gradient.setColorAt(0,QColor("#152334"));gradient.setColorAt(1,QColor("#5077ad"));
-            p.fillRect(desk.rect(),gradient);
-            const auto page=board();
-            for(int y=70;y+640<size.height();y+=700)
-                for(int x=50;x+1024<size.width();x+=1100)p.drawImage(x,y,page);
-            p.end();
+    void timing ()
+    {
+        for ( QSize size : { QSize ( 1920, 1080 ), QSize ( 3840, 2160 ) } )
+        {
+            QImage          desk ( size, QImage::Format_RGB32 );
+            QPainter        p ( &desk );
+            QLinearGradient gradient ( 0, 0, size.width (), size.height () );
+            gradient.setColorAt ( 0, QColor ( "#152334" ) );
+            gradient.setColorAt ( 1, QColor ( "#5077ad" ) );
+            p.fillRect ( desk.rect (), gradient );
+            const auto page = board ();
+            for ( int y = 70; y + 640 < size.height (); y += 700 )
+                for ( int x = 50; x + 1024 < size.width (); x += 1100 )
+                    p.drawImage ( x, y, page );
+            p.end ();
             QList<qint64> elapsed;
             QElapsedTimer t;
-            SnapIndex index;
-            for(int i=0;i<7;++i) {
-                t.start();index=SnapIndex::build(desk);elapsed<<t.nsecsElapsed();
+            SnapIndex     index;
+            for ( int i = 0; i < 7; ++i )
+            {
+                t.start ();
+                index = SnapIndex::build ( desk );
+                elapsed << t.nsecsElapsed ();
             }
-            QVERIFY(!index.at({735,482}).isEmpty());
-            std::sort(elapsed.begin(),elapsed.end());
-            int matches=0;
-            t.start();
-            for(int i=0;i<20000;++i)matches+=index.at({(i*53)%size.width(),(i*41)%size.height()}).size();
-            const auto queryNs=t.nsecsElapsed();
-            QVERIFY(matches>0);
-            qInfo().nospace()<<"measure "<<size.width()<<"x"<<size.height()<<" boxes="<<index.size()
-                <<" build_median_ms="<<elapsed[3]/1.e6<<" build_range_ms="<<elapsed.front()/1.e6<<".."<<elapsed.back()/1.e6
-                <<" query_mean_us="<<queryNs/20000000.;
+            QVERIFY ( !index.at ( { 735, 482 } ).isEmpty () );
+            std::sort ( elapsed.begin (), elapsed.end () );
+            int matches = 0;
+            t.start ();
+            for ( int i = 0; i < 20000; ++i )
+                matches += index.at ( { ( i * 53 ) % size.width (), ( i * 41 ) % size.height () } ).size ();
+            const auto queryNs = t.nsecsElapsed ();
+            QVERIFY ( matches > 0 );
+            qInfo ().nospace () << "measure " << size.width () << "x" << size.height () << " boxes=" << index.size ()
+                                << " build_median_ms=" << elapsed[ 3 ] / 1.e6
+                                << " build_range_ms=" << elapsed.front () / 1.e6 << ".." << elapsed.back () / 1.e6
+                                << " query_mean_us=" << queryNs / 20000000.;
         }
     }
 };
-int main(int argc,char **argv) {
-    QApplication app(argc,argv);
-    if(app.platformName()!="offscreen")return 2;
-    app.setOrganizationName("AstraShotTests");app.setApplicationName("Snapping");
-    QTemporaryDir temp(QDir::current().absoluteFilePath("snap-XXXXXX"));
-    if(!temp.isValid())return 2;
-    app.setProperty("storageRoot",temp.path());
-    QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+int main ( int argc, char** argv )
+{
+    QApplication app ( argc, argv );
+    if ( app.platformName () != "offscreen" )
+        return 2;
+    app.setOrganizationName ( "AstraShotTests" );
+    app.setApplicationName ( "Snapping" );
+    QTemporaryDir temp ( QDir::current ().absoluteFilePath ( "snap-XXXXXX" ) );
+    if ( !temp.isValid () )
+        return 2;
+    app.setProperty ( "storageRoot", temp.path () );
+    QSettings::setDefaultFormat ( QSettings::IniFormat );
+    QSettings::setPath ( QSettings::IniFormat, QSettings::UserScope, temp.path () );
 #ifdef Q_OS_WIN
-    QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyh.ttc");
-    QFontDatabase::addApplicationFont(qEnvironmentVariable("WINDIR")+"/Fonts/msyhbd.ttc");
+    QFontDatabase::addApplicationFont ( qEnvironmentVariable ( "WINDIR" ) + "/Fonts/msyh.ttc" );
+    QFontDatabase::addApplicationFont ( qEnvironmentVariable ( "WINDIR" ) + "/Fonts/msyhbd.ttc" );
 #endif
-    theme();Snaps cases;
-    return QTest::qExec(&cases,argc,argv);
+    theme ();
+    Snaps cases;
+    return QTest::qExec ( &cases, argc, argv );
 }
 #include "snap_tests.moc"
