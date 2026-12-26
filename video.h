@@ -1,4 +1,5 @@
 #pragma once
+#include <QFile>
 #include <QImage>
 #include <QProcess>
 #include <QQueue>
@@ -19,6 +20,13 @@ public:
     void holdUntil(int target);
     int backlog() const {return frames-written;}
     int repeats() const {return repeated;}
+    // Signed 16-bit little-endian stereo at 48 kHz. Both clocks refer to
+    // active recording time, excluding pauses.
+    bool enableAudio(QString &error);
+    bool appendAudio(const QByteArray &data,qint64 throughNs,QString &error);
+    bool alignAudio(qint64 throughNs,QString &error);
+    bool hasAudio() const {return muxed;}
+    QString audioWarning() const {return soundWarning;}
     void finalize();
     void discard();
     bool save(const QString &path,QString &error) const;
@@ -33,7 +41,13 @@ signals:
     void complete(QString error);
 private:
     QTemporaryDir folder;
-    QProcess encoder;
+    QProcess encoder,mux;
+    QFile pcm;
+    QString combined,soundWarning;
+    bool receivedAudio=false,muxed=false,muxing=false;
+    void multiplex();
+    void keepVideo();
+    bool resizeAudio(qint64 bytes,QString &error);
     QTimer timeout;
     QByteArray diagnostic;
     QString file,extension;

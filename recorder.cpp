@@ -18,6 +18,137 @@
 #include <QPointer>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QWheelEvent>
+#if defined(Q_OS_LINUX) && defined(ASTRASHOT_HAVE_PULSE)
+#include <pulse/pulseaudio.h>
+#include <QSysInfo>
+#endif
+
+namespace {
+#if defined(Q_OS_LINUX) && defined(ASTRASHOT_HAVE_PULSE)
+// Drive libpulse from the existing Qt timer without a worker, blocking read
+// or long-lived connection. Only an explicit non-silent start connects.
+class PulseInput final: public RecordingAudio {
+    pa_mainloop *loop=nullptr;
+    pa_context *context=nullptr;
+    pa_stream *stream=nullptr;
+    Source kind=Source::Silent;
+    QByteArray device;
+    uint32_t index=PA_INVALID_INDEX;
+    QString failure;
+    bool querying=false;
+    qint64 lastPacket=0;
+    void check(pa_operation *op) {
+        if(op)pa_operation_unref(op);
+        else failure="无法查询声音设备。";
+    }
+    static void sourceInfo(pa_context *c,const pa_source_info *info,int end,void *ptr) {
+        auto &self=*static_cast<PulseInput*>(ptr);
+        if(end>0)return;
+        if(!info || !info->name || self.stream ||
+           ((info->monitor_of_sink!=PA_INVALID_INDEX)!=(self.kind==Source::System)) ||
+           (!self.device.isEmpty() && self.device!=info->name)) {
+            self.failure="所选声音来源不可用，未切换到其他设备。";return;
+        }
+        self.device=info->name;
+        self.index=info->index;
+        const pa_sample_spec spec{PA_SAMPLE_S16LE,48000,2};
+        self.stream=pa_stream_new(c,"AstraShot recording",&spec,nullptr);
+        // 20 ms packets, at most half a second queued by the server.
+        const pa_buffer_attr attr{96000,UINT32_MAX,UINT32_MAX,UINT32_MAX,3840};
+        const auto flags=pa_stream_flags_t(PA_STREAM_DONT_MOVE|PA_STREAM_ADJUST_LATENCY);
+        if(!self.stream || pa_stream_connect_record(self.stream,self.device.constData(),&attr,flags)<0)
+            self.failure="无法打开所选声音设备。";
+    }
+    static void sinkInfo(pa_context *c,const pa_sink_info *info,int end,void *ptr) {
+        auto &self=*static_cast<PulseInput*>(ptr);
+        if(end>0)return;
+        if(!info || !info->monitor_source_name || !*info->monitor_source_name) {
+            self.failure="默认输出没有可用的监听源。";return;
+        }
+        self.check(pa_context_get_source_info_by_name(c,info->monitor_source_name,sourceInfo,ptr));
+    }
+    static void serverInfo(pa_context *c,const pa_server_info *info,void *ptr) {
+        auto &self=*static_cast<PulseInput*>(ptr);
+        if(info && self.kind==Source::System && info->default_sink_name && *info->default_sink_name)
+            self.check(pa_context_get_sink_info_by_name(c,info->default_sink_name,sinkInfo,ptr));
+        else if(info && self.kind==Source::Microphone && info->default_source_name && *info->default_source_name)
+            self.check(pa_context_get_source_info_by_name(c,info->default_source_name,sourceInfo,ptr));
+        else self.failure="没有可用的默认声音设备。";
+    }
+public:
+    ~PulseInput() override {stop();}
+    bool start(Source source,QString &error) override {
+        const auto runtime=qgetenv("XDG_RUNTIME_DIR");
+        if(source==Source::Silent || !runtime.startsWith('/') || runtime.contains(' ')) {
+            error="无法定位本地声音服务。";return false;
+        }
+        kind=source;querying=false;lastPacket=0;failure.clear();
+        loop=pa_mainloop_new();
+        if(loop)context=pa_context_new(pa_mainloop_get_api(loop),"AstraShot");
+        const QByteArray server="unix:"+runtime+"/pulse/native";
+        if(!context || pa_context_connect(context,server.constData(),PA_CONTEXT_NOAUTOSPAWN,nullptr)<0) {
+            error="无法连接本地 PipeWire Pulse 或 PulseAudio 服务。";stop();return false;
+        }
+        return true;
+    }
+    QByteArray read(qint64 segmentNs,QString &error) override {
+        QByteArray result;
+        for(int i=0;i<24;++i) {
+            const int n=pa_mainloop_iterate(loop,0,nullptr);
+            if(n<0)failure="声音服务已断开。";
+            if(n<=0 || !failure.isEmpty())break;
+        }
+        if(!PA_CONTEXT_IS_GOOD(pa_context_get_state(context)))failure="无法连接本地声音服务。";
+        if(!failure.isEmpty()){error=failure;return {};}
+        if(!querying && pa_context_get_state(context)==PA_CONTEXT_READY) {
+            querying=true;
+            // Resume the same device, never a newly selected system default.
+            if(device.isEmpty())check(pa_context_get_server_info(context,serverInfo,this));
+            else check(pa_context_get_source_info_by_name(context,device.constData(),sourceInfo,this));
+        }
+        if(stream && !PA_STREAM_IS_GOOD(pa_stream_get_state(stream)))failure="声音设备已断开。";
+        if(stream && pa_stream_get_state(stream)==PA_STREAM_READY) {
+            if(pa_stream_get_device_index(stream)!=index) {
+                error="声音设备已变化，已停止采音。";return {};
+            }
+            // Peek may return a hole. Keep it silent without shifting later sound.
+            while(result.size()<96000) {
+                const void *bytes=nullptr;
+                size_t size=0;
+                if(pa_stream_peek(stream,&bytes,&size)<0 || size>96000) {
+                    failure="读取声音数据失败。";break;
+                }
+                if(!size)break;
+                if(bytes)result.append(static_cast<const char*>(bytes),qsizetype(size));
+                else result.append(qsizetype(size),'\0');
+                if(pa_stream_drop(stream)<0){failure="声音流已中断。";break;}
+            }
+        }
+        if(!result.isEmpty())lastPacket=segmentNs;
+        if(segmentNs-lastPacket>4000000000LL && failure.isEmpty())failure="未收到声音数据，请检查默认设备和权限。";
+        error=failure;
+        return result;
+    }
+    void stop() override {
+        if(stream){pa_stream_disconnect(stream);pa_stream_unref(stream);stream=nullptr;}
+        if(context){pa_context_disconnect(context);pa_context_unref(context);context=nullptr;}
+        if(loop){pa_mainloop_free(loop);loop=nullptr;}
+    }
+};
+#endif
+bool nativeSoundAvailable() {
+#if defined(Q_OS_LINUX) && defined(ASTRASHOT_HAVE_PULSE)
+    const auto platform=QGuiApplication::platformName();
+    const auto desktop=qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':');
+    return QSysInfo::productType()=="debian" && QSysInfo::productVersion().section('.',0,0)=="13" &&
+        (desktop.contains("KDE",Qt::CaseInsensitive) || qgetenv("KDE_FULL_SESSION")=="true") &&
+        (platform=="xcb" || platform.startsWith("wayland"));
+#else
+    return false;
+#endif
+}
+}
 
 RegionPreview::RegionPreview(QWidget *parent):QWidget(parent) {
     setMinimumSize(290,148);setCursor(Qt::CrossCursor);
@@ -101,6 +232,11 @@ public:
             "QComboBox:disabled{color:#526b75;background:#edf2f5;border-color:#e8eef1;}");
     }
 protected:
+    void wheelEvent(QWheelEvent *e) override {
+        // Scrolling over a closed selector must not opt anyone into audio.
+        if(objectName()=="videoAudio"){e->ignore();return;}
+        QComboBox::wheelEvent(e);
+    }
     void paintEvent(QPaintEvent *e) override {
         QComboBox::paintEvent(e);
         if(!isEnabled())return;
@@ -111,8 +247,8 @@ protected:
     }
 };
 }
-Recorder::Recorder(QRect crop,QSize source,FrameSource provider):
-    synthetic(std::move(provider)),initial(crop),original(source) {
+Recorder::Recorder(QRect crop,QSize source,FrameSource provider,std::unique_ptr<RecordingAudio> simulated):
+    input(provider?std::move(simulated):nullptr),synthetic(std::move(provider)),initial(crop),original(source) {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle("AstraShot · 录屏");
     setWindowFlag(Qt::WindowMinimizeButtonHint);
@@ -160,6 +296,13 @@ Recorder::Recorder(QRect crop,QSize source,FrameSource provider):
     edge=new Choice("videoEdge","长边上限",first);
     length=new Choice("videoLength","录制上限",secondRow);
     delay=new Choice("videoDelay","开始倒计时",secondRow);
+    sound=new Choice("videoAudio","声音 · 仅本次",secondRow);
+    sound->addItem("无声",int(Source::Silent));
+    sound->addItem("系统声音",int(Source::System));
+    sound->addItem("麦克风",int(Source::Microphone));
+    connect(sound,&QComboBox::currentIndexChanged,this,&Recorder::updateInfo);
+    soundTimer.setInterval(15);soundTimer.setTimerType(Qt::PreciseTimer);
+    connect(&soundTimer,&QTimer::timeout,this,&Recorder::pollInput);
     delay->addItem("3 秒",3);delay->addItem("5 秒",5);delay->addItem("立即",0);
     for(int n:{1,2,10})delay->addItem(QString("%1 秒").arg(n),n);
     edge->setToolTip("按原图比例缩小，小画面保留原始尺寸");
@@ -205,7 +348,11 @@ void Recorder::configureFormat() {
         mp4Rate=rate->currentData().toInt();mp4Edge=edge->currentData().toInt();
         mp4Seconds=length->currentData().toInt();
     }
-    QSignalBlocker a(rate),b(edge),c(length);
+    QSignalBlocker a(rate),b(edge),c(length),d(sound);
+    sound->setCurrentIndex(0);
+    sound->setEnabled(mp4 && (synthetic?bool(input):nativeSoundAvailable()));
+    sound->setToolTip(!mp4?"动图不录制声音。":sound->isEnabled()?
+        "只录指定来源。每段录制结束后恢复无声。":"录音需要 Debian 13 上的 KDE 桌面和本机声音服务。");
     rate->clear();edge->clear();length->clear();
     for(auto box:{rate,edge,length})box->setEnabled(mp4);
     if(mp4) {
@@ -230,6 +377,20 @@ void Recorder::updateInfo() {
                        .arg(region.width()).arg(region.height());
         if(out!=region.size())text+=QString("   →   %1×%2").arg(out.width()).arg(out.height());
         sizeText->setText(text+" px");
+    }
+    if(stage==Idle || stage==Preview) {
+        const auto choice=Source(sound->currentData().toInt());
+        if(stage==Idle)badge->setText(choice==Source::Silent?"仅画面":"仅本次 · "+sound->currentText());
+        if(choice!=Source::Silent) {
+            explanation->setText(choice==Source::System?
+                "开始后将录制默认输出的全部声音，包括其他应用和通知。":
+                "开始后将录制默认输入设备的声音。暂停时会断开麦克风。");
+            return;
+        }
+        if(stage==Preview) {
+            explanation->setText("拖动框选，右键恢复全画面。请将控制窗移出选区，或在倒计时内最小化。");
+            return;
+        }
     }
     if(stage==Idle)explanation->setText(mp4?
         (rate->currentData().toInt()==60?"60 fps 对设备要求较高。若画面卡顿，可降低帧率或长边上限。":
@@ -269,22 +430,23 @@ void Recorder::setStage(Stage s) {
         explanation->setText("正在连接视频源。请在系统授权窗口中选择要共享的画面。");break;
     case Preview:
         badge->setText("预览中 · 未录制");
-        explanation->setText("拖动框选，右键恢复全画面。请将控制窗移出选区，或在倒计时内最小化。");
         updateInfo();
         accept("开始录制",Record);break;
     case Countdown:
         heading->setText("准备录制");badge->setText(QString::number(delay->currentData().toInt())+" 秒");
-        explanation->setText("录制开始后可随时暂停或停止。");break;
+        explanation->setText(soundLabel()+"   ·   倒计时结束后开始录制。");break;
     case Recording:case Paused:
         heading->setText(s==Paused?"已暂停":"正在录制");
         badge->setText(duration(elapsed/1000000,s==Paused)+" / "+duration(limit/1000000));
-        sizeText->setText(QString("%1   ·   %2 × %3 px   ·   %4 fps   ·   仅画面")
-            .arg(video->suffix().toUpper()).arg(video->size().width()).arg(video->size().height()).arg(video->rate()));
+        sizeText->setText(QString("%1   ·   %2 × %3 px   ·   %4 fps   ·   %5")
+            .arg(video->suffix().toUpper()).arg(video->size().width()).arg(video->size().height())
+            .arg(video->rate()).arg(soundLabel()));
         progress->setStyleSheet(QString("QProgressBar{background:#dfe9eb;border:none;border-radius:2px;}"
             "QProgressBar::chunk{background:%1;border-radius:2px;}").arg(s==Paused?"#e1a02c":"#008a7b"));
         progress->setValue(int(elapsed*1000/limit));
         badge->setStyleSheet(s==Paused?"background:#fff0cc;color:#875609;":"background:#ffe4e3;color:#bb353c;");
-        explanation->setText(s==Paused?"共享仍连接，暂停期间不采样。按空格继续录制。":"空格 暂停   ·   Ctrl+Enter 停止   ·   Esc 取消");
+        explanation->setText(s==Paused?(selected==Source::Silent?"共享仍连接，暂停期间不采样。按空格继续录制。":
+            "已断开采音，屏幕共享仍连接。按空格继续录制。"):"空格 暂停   ·   Ctrl+Enter 停止   ·   Esc 取消");
         accept("停止录制",Stop);break;
     case Finishing:
         heading->setText("正在生成文件");badge->setText("已停止");
@@ -293,13 +455,15 @@ void Recorder::setStage(Stage s) {
         heading->setText(s==Ready?"录制完成":"文件已保存");
         badge->setText(video->suffix().toUpper()+"  ·  "+duration(1000LL*video->count()/video->rate(),true));
         explanation->setText(s==Saved?QDir::toNativeSeparators(saved):
-            QString("%1 × %2 px   ·   %3 fps   ·   %4 帧   ·   无音频\n请选择保存位置。")
-            .arg(video->size().width()).arg(video->size().height()).arg(video->rate()).arg(video->count()));
+            QString("%1 × %2 px   ·   %3 fps   ·   %4 帧   ·   %5\n请选择保存位置。")
+            .arg(video->size().width()).arg(video->size().height()).arg(video->rate()).arg(video->count())
+            .arg(video->hasAudio()?soundLabel():QString("无音频")));
         if(s==Ready) accept("保存文件",Save);else accept("打开文件",Open);
         break;
     }
     setWindowTitle(heading->text()+"   "+badge->text()+" · AstraShot");
-    emit statusChanged(heading->text()+"  "+badge->text());
+    emit statusChanged(heading->text()+"  "+badge->text()+
+                       (isRecording() && selected!=Source::Silent?"  "+soundLabel():QString()));
     layout()->activate();
     const int width=s==Preview?620:compact?416:488;
     const int height=layout()->hasHeightForWidth()?layout()->totalHeightForWidth(width):layout()->sizeHint().height();
@@ -310,6 +474,7 @@ void Recorder::action() {
     if(stage==Idle) choose();
     else if(stage==Preview) {
         if(region.width()<2 || region.height()<2) return;
+        selected=sound->isEnabled()?Source(sound->currentData().toInt()):Source::Silent;
         if(delay->currentData().toInt()==0) begin();
         else {setStage(Countdown);clock.start();timer.start(50);}
     } else if(isRecording()) stop();
@@ -355,6 +520,10 @@ void Recorder::releaseSource() {
 }
 void Recorder::cleanup() {
     timer.stop();
+    stopInput();
+    if(!synthetic)input.reset();
+    selected=Source::Silent;
+    sound->setCurrentIndex(0);
     releaseSource();
     if(video) {
         video->disconnect(this);
@@ -380,6 +549,10 @@ void Recorder::begin() {
     connect(video,&VideoEncoder::complete,this,[this,owner=QPointer<VideoEncoder>(video)](QString error){
         if(!owner || owner!=video) return;
         if(!error.isEmpty()) return reset(error);
+        if(!video->audioWarning().isEmpty()) {
+            if(!warning.isEmpty())warning+="\n";
+            warning+=video->audioWarning();
+        }
         setStage(Ready);
         if(isMinimized()) showNormal();
         emit fileReady();
@@ -389,16 +562,50 @@ void Recorder::begin() {
                      rate->currentData().toInt(),edge->currentData().toInt()))return reset(error);
     elapsed=0;
     limit=second*length->currentData().toInt();
+    if(selected!=Source::Silent && (!video->enableAudio(error) || !startInput(error)))return reset(error);
     setStage(Recording);
     clock.start();
     process();
+}
+QString Recorder::soundLabel() const {
+    if(selected==Source::Microphone)return "麦克风";
+    if(selected==Source::System)return "系统声音";
+    return "无声";
+}
+bool Recorder::startInput(QString &error) {
+    if(selected==Source::Silent)return true;
+#if defined(Q_OS_LINUX) && defined(ASTRASHOT_HAVE_PULSE)
+    if(!input && !synthetic && nativeSoundAvailable())input=std::make_unique<PulseInput>();
+#endif
+    if(!input){error="当前会话不支持录音。";return false;}
+    if(!input->start(selected,error)){input->stop();return false;}
+    listening=true;
+    soundTimer.start();
+    return true;
+}
+void Recorder::stopInput() {
+    soundTimer.stop();
+    if(listening) {
+        listening=false;
+        input->stop();
+    }
+}
+void Recorder::pollInput() {
+    if(!listening || stage!=Recording || !video)return;
+    const qint64 segment=clock.nsecsElapsed();
+    if(elapsed+segment>=limit)return stop();
+    QString error;
+    const auto data=input->read(segment,error);
+    if(!error.isEmpty() || !video->appendAudio(data,elapsed+segment,error)) {
+        warning=error;stop();
+    }
 }
 void Recorder::displayTime(qint64 ns) {
     progress->setValue(int(ns*1000/limit));
     const auto stamp=duration(ns/1000000)+" / "+duration(limit/1000000);
     if(badge->text()==stamp)return;
     badge->setText(stamp);setWindowTitle("正在录制   "+stamp+" · AstraShot");
-    emit statusChanged("正在录制  "+stamp);
+    emit statusChanged("正在录制  "+stamp+"  "+soundLabel());
 }
 void Recorder::process() {
     if(stage==Countdown) {
@@ -439,6 +646,11 @@ void Recorder::process() {
 void Recorder::freeze() {
     timer.stop();
     elapsed=qMin(limit,elapsed+clock.nsecsElapsed());
+    stopInput();
+    if(selected!=Source::Silent) {
+        QString error;
+        if(!video->alignAudio(elapsed,error))warning=error;
+    }
     const int fps=video->rate();
     // Preserve the final partial interval and any slots missed while the UI
     // was busy. Never acquire another image after a pause or stop request.
@@ -453,6 +665,8 @@ void Recorder::pause() {
         setStage(Paused);
         if(elapsed==limit || !warning.isEmpty())stop();
     } else if(stage==Paused) {
+        QString error;
+        if(!startInput(error)){warning=error;return stop();}
         setStage(Recording);
         clock.start();process();
     }
@@ -460,6 +674,7 @@ void Recorder::pause() {
 void Recorder::stop() {
     if(!isRecording())return;
     if(stage==Recording)freeze();
+    sound->setCurrentIndex(0);
     releaseSource();
     if(warning.isEmpty() && video->repeats()>=video->rate() && video->repeats()*10>video->count())
         warning="部分画面未及时采集，已用上一帧补齐时长。下次可降低帧率或长边上限。";

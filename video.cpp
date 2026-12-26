@@ -5,7 +5,19 @@
 
 VideoEncoder::VideoEncoder(QObject *parent):QObject(parent) {
     timeout.setSingleShot(true);
-    connect(&timeout,&QTimer::timeout,this,[this]{finish("写入视频超时，请检查磁盘空间和 FFmpeg。");});
+    connect(&timeout,&QTimer::timeout,this,[this]{
+        if(muxing)keepVideo();else finish("写入视频超时，请检查磁盘空间和 FFmpeg。");
+    });
+    connect(&mux,&QProcess::errorOccurred,this,[this](auto reason){
+        if(!finished && reason==QProcess::FailedToStart)keepVideo();
+    });
+    connect(&mux,&QProcess::finished,this,[this](int code,QProcess::ExitStatus status){
+        if(finished)return;
+        if(code || status!=QProcess::NormalExit || QFileInfo(combined).size()<=0)return keepVideo();
+        QFile::remove(file);
+        file=combined;muxed=true;
+        finish({});
+    });
     connect(&encoder,&QProcess::bytesWritten,this,[this](qint64){
         if(!queue.isEmpty() && encoder.bytesToWrite()+frameBytes<=pipeBudget)drain();
     });
@@ -21,6 +33,7 @@ VideoEncoder::VideoEncoder(QObject *parent):QObject(parent) {
         diagnostic+=encoder.readAllStandardError();
         if(!stopped || written!=frames || code!=0 || status!=QProcess::NormalExit || !frames || QFileInfo(file).size()<=0)
             finish("录制文件未生成，请检查 FFmpeg 编码器和磁盘空间。\n"+QString::fromUtf8(diagnostic).trimmed());
+        else if(pcm.isOpen())multiplex();
         else finish({});
     });
 }
@@ -29,16 +42,19 @@ void VideoEncoder::finish(QString error) {
     if(finished) return;
     finished=true;valid=error.isEmpty();
     timeout.stop();
-    if(encoder.state()!=QProcess::NotRunning) encoder.kill();
+    if(encoder.state()!=QProcess::NotRunning)encoder.kill();
+    if(mux.state()!=QProcess::NotRunning)mux.kill();
+    if(!pcm.fileName().isEmpty())pcm.remove();
     emit complete(error);
 }
 void VideoEncoder::discard() {
     finished=true;
     timeout.stop();
-    if(encoder.state()!=QProcess::NotRunning) {
-        encoder.kill();
-        encoder.waitForFinished(1500);
+    for(auto process:{&encoder,&mux})if(process->state()!=QProcess::NotRunning) {
+        process->kill();
+        process->waitForFinished(1500);
     }
+    if(!pcm.fileName().isEmpty() && pcm.exists())pcm.remove();
 }
 QSize VideoEncoder::scaledSize(QSize size,int longestEdge) {
     if(qMax(size.width(),size.height())>longestEdge)
@@ -136,6 +152,69 @@ bool VideoEncoder::pushAt(const QImage &frame,int target,QString &error) {
     frames=target;
     drain();
     return !finished;
+}
+namespace {
+constexpr qint64 samplesPerSecond=48000,bytesPerSample=4;
+qint64 audioBytes(qint64 ns) {
+    return ns*samplesPerSecond/1000000000LL*bytesPerSample;
+}
+}
+bool VideoEncoder::enableAudio(QString &error) {
+    if(extension!="mp4" || stopped || finished || frames || pcm.isOpen()) {
+        error="只能在 MP4 开始录制前选择声音。";return false;
+    }
+    pcm.setFileName(folder.filePath("sound.pcm"));
+    if(!pcm.open(QIODevice::WriteOnly|QIODevice::NewOnly)) {
+        error="无法创建临时音频文件，请检查磁盘空间。";return false;
+    }
+    return true;
+}
+bool VideoEncoder::resizeAudio(qint64 bytes,QString &error) {
+    if(pcm.isOpen() && pcm.resize(bytes) && pcm.seek(bytes))return true;
+    error="无法写入录音，请检查磁盘空间。";return false;
+}
+bool VideoEncoder::alignAudio(qint64 throughNs,QString &error) {
+    return resizeAudio(audioBytes(throughNs),error);
+}
+bool VideoEncoder::appendAudio(const QByteArray &data,qint64 throughNs,QString &error) {
+    if(!pcm.isOpen() || stopped || finished || data.size()%bytesPerSample) {
+        error="音频数据不完整，已停止采音。";return false;
+    }
+    if(data.isEmpty())return true;
+    const auto end=audioBytes(throughNs);
+    const auto start=end-data.size();
+    // Preserve continuous PCM. Packet arrivals jitter, so correct only
+    // larger gaps or overruns. At each pause we align exactly to the clock.
+    constexpr auto jitter=bytesPerSample*samplesPerSecond/20;
+    if(start>pcm.pos()+jitter && !resizeAudio(start,error))return false;
+    const qint64 count=qBound<qint64>(0,end+jitter-pcm.pos(),data.size());
+    if(count && pcm.write(data.constData(),count)!=count) {
+        error="录音写入失败，请检查磁盘空间。";return false;
+    }
+    receivedAudio|=count>0;
+    return true;
+}
+void VideoEncoder::keepVideo() {
+    soundWarning="未能生成音轨，已保留无声画面。";
+    finish({});
+}
+void VideoEncoder::multiplex() {
+    // Discard the PCM as soon as the second pass completes. The silent
+    // video remains intact until the new container has successfully closed.
+    QString error;
+    if(!receivedAudio || !resizeAudio(qint64(frames)*samplesPerSecond/fps*bytesPerSample,error)
+       || !pcm.flush())return keepVideo();
+    pcm.close();
+    combined=folder.filePath("with-sound.mp4");
+    muxing=true;
+    timeout.start(180000);
+    mux.setStandardErrorFile(QProcess::nullDevice());
+    mux.setStandardOutputFile(QProcess::nullDevice());
+    mux.start(encoder.program(),{"-nostdin","-v","error","-i",file,
+        "-f","s16le","-ar","48000","-ac","2","-i",pcm.fileName(),
+        "-map","0:v:0","-map","1:a:0","-map_metadata","-1","-sn","-dn",
+        "-c:v","copy","-c:a","aac","-b:a","160k","-movie_timescale","24000",
+        "-video_track_timescale","24000","-movflags","+faststart",combined},QIODevice::ReadOnly);
 }
 void VideoEncoder::finalize() {
     if(finished || stopped)return;

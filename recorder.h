@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QTimer>
 #include <functional>
+#include <memory>
 class QLabel;
 class QProgressBar;
 class QShortcut;
@@ -35,11 +36,21 @@ private:
     QPoint mapPosition(QPointF point) const;
 };
 
+class RecordingAudio {
+public:
+    enum class Source {Silent,System,Microphone};
+    virtual ~RecordingAudio()=default;
+    virtual bool start(Source source,QString &error)=0;
+    virtual QByteArray read(qint64 segmentNs,QString &error)=0;
+    virtual void stop()=0;
+};
+
 class Recorder final:public QDialog {
     Q_OBJECT
 public:
     using FrameSource=std::function<QImage()>;
-    explicit Recorder(QRect initial={},QSize original={},FrameSource synthetic={});
+    explicit Recorder(QRect initial={},QSize original={},FrameSource synthetic={},
+                      std::unique_ptr<RecordingAudio> syntheticSound={});
     ~Recorder() override;
     bool isRecording() const;
     bool saveTo(const QString &path,QString &error);
@@ -55,7 +66,16 @@ private:
     RegionPreview *preview;
     QLabel *heading,*badge,*detail,*sizeText,*explanation;
     QWidget *options,*intro;
-    QComboBox *format,*delay,*rate,*edge,*length;
+    QComboBox *format,*delay,*rate,*edge,*length,*sound;
+    using Source=RecordingAudio::Source;
+    Source selected=Source::Silent;
+    std::unique_ptr<RecordingAudio> input;
+    QTimer soundTimer;
+    bool listening=false;
+    bool startInput(QString &error);
+    void stopInput();
+    void pollInput();
+    QString soundLabel() const;
     QProgressBar *progress;
     QShortcut *pauseKey;
     int mp4Rate=20,mp4Edge=1920,mp4Seconds=60;
