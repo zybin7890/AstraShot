@@ -20,7 +20,7 @@ cmake --build build --target AstraShot
 DESTDIR="$PWD/stage" cmake --install build
 ```
 
-在 Linux 上生成 `build/astrashot`。暂存目录包含 `usr/bin/astrashot`、应用菜单入口、图标与文档。直接安装到系统时由打包方处理权限。使用 GCC 14 或更新的可识别 C++26 草案选项的编译器以及 Qt 6.5+ Widgets、DBus。目标环境为 Qt 6.8。Windows 的 MinGW/Qt 构建供开发和离屏测试使用，生成 AstraShot.exe。GCC 16 配合旧版 Qt 时自动加载随附的数值头兼容处理。
+在 Linux 上生成 `build/astrashot`。暂存目录包含 `usr/bin/astrashot`、应用菜单入口、图标与文档。直接安装到系统时由打包方处理权限。使用 GCC 14 或更新的可识别 C++26 草案选项的编译器以及 Qt 6.5+ Widgets、DBus、Concurrent。目标环境为 Qt 6.8。Windows 的 MinGW/Qt 构建供开发和离屏测试使用，生成 AstraShot.exe。GCC 16 配合旧版 Qt 时自动加载随附的数值头兼容处理。
 
 ## 日常使用
 
@@ -41,7 +41,10 @@ Linux 上已有实例时通过会话 D-Bus 转发命令。窗口内快捷键只�
 
 Wayland 使用 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)，按桌面环境的提示授权后直接进入框选。若需先挑选窗口或屏幕，请在偏好设置中勾选“截图前显示系统的屏幕和窗口选择器”。两种模式均由系统决定是否允许截取。部分 KDE 版本会把自定义选项窗口一起截入全屏图，遇到这种情况请关闭此选项。X11 使用 QScreen 获取指针所在屏幕。多屏图像按比例放入单个编辑窗口，输出保留原始像素。Ctrl+A 可使用完整返回图像。
 
-- 拖动框选，拖八个控制点微调，选取工具 V 可移动选区或标注。方向键每次移动 1 个原图像素，Shift 加速，Ctrl 调节右边或下边。鼠标滚轮缩放，中键拖动画布，0 复位。空格收起或显示工具栏，Esc 退出。
+- 在截图上悬停，绿色边框预览可选范围，标签显示原图像素尺寸和层级。单击选取，双击复制。按住 Shift 临时跳过预选，直接拖动始终可以自由框选。右键取消选区后可重新选择。
+- 多层边框重叠时，滚轮向上扩大到外层，向下缩小到内层。Tab 在外框优先和内层优先之间切换。Ctrl 加滚轮可随时缩放画布，选取后直接滚轮也能缩放。中键拖动画布，0 复位。
+- 预选只分析已授权截图中的可见像素，适用于边界清晰的窗口、面板和按钮。分析在后台完成，期间可以直接拖动。边界太淡、遮挡、形状不规则或纹理密集时可能漏选或误选。程序不查询系统窗口和控件信息。
+- 拖八个控制点微调，选取工具 V 可移动选区或标注。方向键每次移动 1 个原图像素，Shift 加速，Ctrl 调节右边或下边。空格收起或显示工具栏，Esc 退出。
 - 放大镜显示原图像素、坐标与 HEX 色值。C 复制颜色。Alt+C 复制原图坐标。按住 Shift 拖出正方形、圆或水平垂直线。
 - Shift+1 切换矩形和椭圆，Shift+2 到 Shift+8 依次是直线、箭头、编号、画笔、荧光笔、马赛克、文字。Shift+0 开启聚光灯。工具下方可选颜色和粗细。V 选中标注后可修改颜色和粗细，按 Delete 删除。文字直接在图上输入，Enter 确认，Shift+Enter 换行，V 模式下双击文字可修改。Ctrl+Z 撤销，Ctrl+Y 重做。
 - 双击选区、Enter 或 Ctrl+C 复制。Ctrl+S 保存 PNG 或 JPEG。Ctrl+Shift+S 快速保存 PNG。Ctrl+T 贴图。E 打开本地 OCR 校对窗口，L 开始长截图。
@@ -118,10 +121,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-测试需要 Qt Test 和 offscreen 平台插件。测试图由程序自行绘制，设置和历史均使用独立临时目录。测试不调用桌面截图，预览输出到构建目录的 previews。滚动拼接测试用独立绘制的完整页面逐像素校验接缝和保存结果，包含固定栏、慢滚、重复内容、回滚、错位和暂停恢复。安装 Tesseract 和中英文语言包可一并验证实际 OCR。安装 ffmpeg 和 ffprobe 后，测试使用自绘的活动画面检验暂停、继续、取消、倒计时、保存重试及音视频轨数量，生成 synthetic.mp4、synthetic.gif 和 synthetic.webp。离屏测试无法验证 KDE 授权弹窗、真实桌面、窗口管理器和托盘行为。
+测试需要 Qt Test 和 offscreen 平台插件。`snapping` 用例模拟悬停、切层、单击、拖动和缩放，校验原图坐标，并记录识别和鼠标重绘耗时。测试图由程序自行绘制，设置和历史均使用独立临时目录。测试不调用桌面截图，预览输出到构建目录的 previews。滚动拼接测试用独立绘制的完整页面逐像素校验接缝和保存结果，包含固定栏、慢滚、重复内容、回滚、错位和暂停恢复。安装 Tesseract 和中英文语言包可一并验证实际 OCR。安装 ffmpeg 和 ffprobe 后，测试使用自绘的活动画面检验暂停、继续、取消、倒计时、保存重试及音视频轨数量，生成 synthetic.mp4、synthetic.gif 和 synthetic.webp。离屏测试无法验证 KDE 授权弹窗、真实桌面、窗口管理器和托盘行为。
 
 ## 来源和许可
 
-AstraShot 根据 [Snow Shot 的公开产品说明](https://github.com/mg-chao/snow-shot)、[PixPin 截图操作](https://pixpin.cn/docs/screenshot/basics)、[长截图](https://pixpin.cn/docs/screenshot/long-screenshot)、[快捷键](https://pixpin.cn/docs/settings/built-in-shortcuts)和[贴图操作](https://pixpin.cn/docs/pin/basics)独立实现。Snow Shot 官方仓库说明其应用基于 C++ / Qt 与 Rust，许可为 GPL-3.0-or-later，提供 Windows 与 macOS 版本。这里未引入 Snow Shot 源码、图形资源或 PixPin 专有资源，亦无上游官方关系。功能范围不含音频录制、联网翻译、自动识别窗口内控件或完整 PixPin 功能集。
+AstraShot 根据 [Snow Shot 的公开产品说明](https://github.com/mg-chao/snow-shot)、[PixPin 截图操作](https://pixpin.cn/docs/screenshot/basics)、[长截图](https://pixpin.cn/docs/screenshot/long-screenshot)、[快捷键](https://pixpin.cn/docs/settings/built-in-shortcuts)和[贴图操作](https://pixpin.cn/docs/pin/basics)独立实现。Snow Shot 官方仓库说明其应用基于 C++ / Qt 与 Rust，许可为 GPL-3.0-or-later，提供 Windows 与 macOS 版本。这里未引入 Snow Shot 源码、图形资源或 PixPin 专有资源，亦无上游官方关系。功能范围不含音频录制、联网翻译、读取系统控件树或完整 PixPin 功能集。
 
 自有代码使用同目录 LICENSE 中的 LicenseRef-MIT-NC-No-Rust 自定义许可，限制商业用途及未经许可的 Rust 重写。Qt 和 GStreamer 使用系统动态库，Tesseract 与 FFmpeg 作为外部命令调用。第三方组件和语言模型各自遵循其原有许可。

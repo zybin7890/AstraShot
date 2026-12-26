@@ -2,6 +2,9 @@
 #include "profile.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QEnterEvent>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QFontDatabase>
@@ -59,7 +62,19 @@ Canvas::Canvas(QImage frame,bool selectAll):image(std::move(frame)) {
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::CrossCursor);
-    if (selectAll) selection=image.rect();
+    if(selectAll)selection=image.rect();
+    else {
+        // Work exclusively on an implicitly shared snapshot. Destroying the
+        // editor disconnects its watcher; no worker ever calls a widget.
+        auto ready=new QFutureWatcher<SnapIndex>(this);
+        connect(ready,&QFutureWatcher<SnapIndex>::finished,this,[this,ready]{
+            regions=ready->result();ready->deleteLater();
+            if(pointerHere && selection.isEmpty() && drag==Idle) {
+                hoverAt(cursorLocal,bypassHeld);update();
+            }
+        });
+        ready->setFuture(QtConcurrent::run(&SnapIndex::build,image));
+    }
     const auto &profile=PixProfile::values();
     borderWidth=profile.value("Appearance.Screenshot.SelectionBorderWidth").toInt(2);
     magnification=profile.value("Screenshot.MagnifierPower").toInt(10);
@@ -90,6 +105,51 @@ Canvas::Canvas(QImage frame,bool selectAll):image(std::move(frame)) {
     setTool(Tool::Select);
 }
 
+void Canvas::clearHover() {
+    region={};heldRegion={};levels.clear();wheelSteps=0;
+}
+void Canvas::hoverAt(QPointF pos,bool bypass) {
+    cursorLocal=pos;
+    pointerHere=viewRect(image.rect()).contains(pos);
+    if(!pointerHere || bypass || !selection.isEmpty() || drag!=Idle || tool!=Tool::Select) {
+        clearHover();return;
+    }
+    point=toPixel(pos);
+    const auto old=region;
+    levels=regions.at(point);
+    if(!levels.contains(heldRegion))heldRegion={};
+    if(levels.isEmpty())region={};
+    else if(!heldRegion.isEmpty())region=heldRegion;
+    else {
+        region=outerOnly?levels.last():levels.first();
+        // Do not steal the cursor from the parent on a grazing pass over a
+        // child border. Leaving a rectangle always invalidates it immediately.
+        if(!outerOnly && old!=region && levels.contains(old) &&
+           !region.adjusted(2,2,-2,-2).contains(point))region=old;
+    }
+    if(old!=region)wheelSteps=0;
+}
+bool Canvas::event(QEvent *e) {
+    if(e->type()==QEvent::FocusOut)bypassHeld=false;
+    if(e->type()==QEvent::Enter && selection.isEmpty() && drag==Idle) {
+        // The screenshot can appear beneath an already stationary pointer.
+        hoverAt(static_cast<QEnterEvent*>(e)->position(),bypassHeld);
+        lens=lensEnabled && pointerHere;
+        update();
+    }
+    if(e->type()==QEvent::KeyPress && selection.isEmpty() && drag==Idle && !input) {
+        auto k=static_cast<QKeyEvent*>(e);
+        if(k->key()==Qt::Key_Tab && !k->modifiers()) {
+            if(!k->isAutoRepeat()) {
+                outerOnly=!outerOnly;clearHover();
+                if(pointerHere)hoverAt(cursorLocal,false);
+                update();
+            }
+            return true;
+        }
+    }
+    return QWidget::event(e);
+}
 void Canvas::actions() {
     bar=strip(this);
     bar->setAttribute(Qt::WA_NoMousePropagation);
@@ -323,6 +383,7 @@ void Canvas::updateLayout() {
     auto dx=qMax(0.,-center.x()),dy=qMax(0.,-center.y());
     pan={qBound(-dx,pan.x(),dx),qBound(-dy,pan.y(),dy)};
     origin=center+pan;
+    if(pointerHere && selection.isEmpty() && drag==Idle)hoverAt(cursorLocal,bypassHeld);
     positionTools();
     update();
 }
@@ -483,18 +544,22 @@ void Canvas::transformMark(QPointF pos,bool snap) {
     m.translate(turn.map(fixed)-m.rotation().map(lock));
 }
 
-void Canvas::drawLens(QPainter &p) const {
-    const int cell=magnification,span=2*qMax(2,qRound(60./cell))+1,size=span*cell;
-    const int center=(span/2)*cell;
+QRect Canvas::lensRect() const {
+    const int size=(2*qMax(2,qRound(60./magnification))+1)*magnification;
     auto pos=origin+QPointF(point)*scale;
     int x=qRound(pos.x())+24,y=qRound(pos.y())+24;
-    if (x+size+24>width()) x-=size+62;
-    if (y+size+80>height()) y-=size+114;
+    if(x+size+24>width())x-=size+62;
+    if(y+size+80>height())y-=size+114;
+    return {qMax(6,x),qMax(6,y),size+12,size+61};
+}
+void Canvas::drawLens(QPainter &p) const {
+    const auto bounds=lensRect();
+    const int cell=magnification,size=bounds.width()-12,span=size/cell,center=(span/2)*cell;
     p.save();
-    p.translate(qMax(6,x),qMax(6,y));
+    p.translate(bounds.topLeft());
     p.setPen(QPen(QColor(255,255,255,65),1));
     p.setBrush(QColor("#142935"));
-    p.drawRoundedRect(QRectF(0,0,size+12,size+61),13,13);
+    p.drawRoundedRect(QRectF(QPointF(),bounds.size()),13,13);
     p.translate(6,6);
     p.setRenderHint(QPainter::SmoothPixmapTransform,false);
     p.drawImage(QRect(0,0,size,size),image,QRect(point-QPoint(span/2,span/2),QSize(span,span)));
@@ -527,10 +592,11 @@ void Canvas::paintEvent(QPaintEvent *) {
     for (int i=0;i<marks.size();++i) if (i!=editing) marks.at(i).draw(p,image);
     if (drag==Draw) preview.draw(p,image);
     p.restore();
-    auto box=viewRect(selection);
+    const bool hovering=selection.isEmpty() && !region.isEmpty();
+    auto box=viewRect(hovering?region:selection);
     QPainterPath shade;
     shade.addRect(rect());
-    if(!selection.isEmpty()) shade.addRect(box);
+    if(hovering || !selection.isEmpty())shade.addRect(box);
     p.fillPath(shade,QColor(7,19,32,124));
     if (!selection.isEmpty()) {
         p.setBrush(Qt::NoBrush);
@@ -546,11 +612,31 @@ void Canvas::paintEvent(QPaintEvent *) {
         p.setPen(Qt::NoPen);p.setBrush(QColor(12,36,48,226));p.drawRoundedRect(tag,8,8);
         p.setPen(Qt::white);p.drawText(tag,Qt::AlignCenter,text);
     } else {
-        auto tip=QString("拖动框选     ·     Ctrl+A 全选     ·     C 复制颜色     ·     Esc 退出");
-        int w=p.fontMetrics().horizontalAdvance(tip)+44;
-        QRect hint((width()-w)/2,24,w,42);
-        p.setPen(Qt::NoPen);p.setBrush(QColor(13,35,48,237));p.drawRoundedRect(hint,21,21);
-        p.setPen(Qt::white);p.drawText(hint,Qt::AlignCenter,tip);
+        QRect tag;
+        if(hovering) {
+            p.setPen(QPen(QColor(3,46,50,160),3));p.drawRect(box);
+            p.setPen(QPen(accent,1.6));p.drawRect(box);
+            const auto text=QString("%1 × %2 px    ·    %3 / %4")
+                .arg(region.width()).arg(region.height()).arg(levels.indexOf(region)+1).arg(levels.size());
+            const int labelWidth=p.fontMetrics().horizontalAdvance(text)+24;
+            // Anchor the badge away from the magnifier, without chasing
+            // the pointer as it crosses the same surface.
+            const bool below=box.top()<40 || (box.center().y()>height()/2 && box.bottom()+40<height());
+            const int top=below?qRound(box.bottom())+6:qRound(box.top())-35;
+            tag=QRect(clamp(qRound(box.left()),6,width()-labelWidth-6),clamp(top,6,height()-37),labelWidth,28);
+            p.setPen(Qt::NoPen);p.setBrush(QColor("#006a62"));p.drawRoundedRect(tag,9,9);
+            p.setPen(Qt::white);p.drawText(tag,Qt::AlignCenter,text);
+        }
+        QString tip=hovering?
+            (outerOnly?"外框优先   ·   Tab 内层   ·   单击选取   ·   Shift 跳过":
+                       "单击选取   ·   拖动框选   ·   滚轮切层   ·   Tab 外框   ·   Shift 跳过"):
+            "拖动框选     ·     Ctrl+A 全选     ·     C 复制颜色     ·     Esc 退出";
+        const int w=qMin(width()-12,p.fontMetrics().horizontalAdvance(tip)+44);
+        const int y=pointerHere && cursorLocal.y()<90?height()-65:22;
+        QRect hint((width()-w)/2,y,w,40);
+        if(hint.intersects(tag))hint.moveTop(y==22?height()-65:22);
+        p.setPen(Qt::NoPen);p.setBrush(QColor(13,35,48,237));p.drawRoundedRect(hint,20,20);
+        p.setPen(Qt::white);p.drawText(hint,Qt::AlignCenter,p.fontMetrics().elidedText(tip,Qt::ElideRight,w-14));
     }
     if (lens) drawLens(p);
 }
@@ -628,17 +714,26 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
     setFocus(Qt::MouseFocusReason);
     if (e->button()==Qt::RightButton) {
         if (tool!=Tool::Select || current>=0) setTool(Tool::Select);
-        else if (!selection.isEmpty()) {selection={};positionTools();update();}
+        else if(!selection.isEmpty()) {
+            selection={};hoverAt(e->position(),e->modifiers().testFlag(Qt::ShiftModifier));
+            positionTools();update();
+        }
         else close();
         return;
     }
     if (e->button()==Qt::MiddleButton) {
+        clearHover();
         drag=Pan;panStart=e->position()-pan;
         setCursor(Qt::ClosedHandCursor);positionTools();return;
     }
     if (e->button()!=Qt::LeftButton) return;
     original=selection;
     anchor=point=toPixel(e->position());
+    if(selection.isEmpty()) {
+        hoverAt(e->position(),bypassHeld || e->modifiers().testFlag(Qt::ShiftModifier));
+        if(!region.isEmpty()) {drag=Pending;lens=false;update();return;}
+    }
+    clearHover();
     dragOrigin=e->position();
     handle=handleAt(dragOrigin);
     if(handle>=0) {
@@ -679,14 +774,22 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
 }
 
 void Canvas::mouseMoveEvent(QMouseEvent *e) {
-    if(input) return;
+    if(input)return;
+    const QRect oldLens=lens?lensRect():QRect();
+    const bool wasNearTop=pointerHere && cursorLocal.y()<90;
+    const auto oldDepth=levels.size();
     point=toPixel(e->position());
     auto delta=point-anchor;
-    const bool hadLens=lens;
+    if(drag==Pending && (!delta.isNull() || e->modifiers().testFlag(Qt::ShiftModifier))) {
+        clearHover();drag=Create;
+    }
+    const auto oldRegion=region;
     lens=(selection.isEmpty() || drag==Create || drag==Adjust || e->modifiers().testFlag(Qt::AltModifier))
          && lensEnabled;
     switch(drag) {
+    case Pending:lens=false;break;
     case Idle: {
+        if(selection.isEmpty())hoverAt(e->position(),bypassHeld || e->modifiers().testFlag(Qt::ShiftModifier));
         if(int id=handleAt(e->position());id>=0) {
             if(id==TurnHandle) setCursor(Qt::OpenHandCursor);
             else if(isAxis(marks.at(current).tool)) setCursor(Qt::CrossCursor);
@@ -738,13 +841,23 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
         if(!preview.path.empty() && preview.path.last()!=point) preview.path<<QPointF(point);
         break;
     }
-    if(drag!=Idle || lens || hadLens) update();
+    if(drag!=Idle || region!=oldRegion || levels.size()!=oldDepth ||
+       (selection.isEmpty() && wasNearTop!=(pointerHere && cursorLocal.y()<90))) {
+        update();
+    } else {
+        // The snapshot and rectangle are unchanged. Invalidate just the two
+        // lens footprints, including the antialiased outline.
+        if(!oldLens.isEmpty())update(oldLens.adjusted(-2,-2,2,2));
+        if(lens)update(lensRect().adjusted(-2,-2,2,2));
+    }
 }
 void Canvas::mouseReleaseEvent(QMouseEvent *e) {
     if (drag==Idle) return;
     mouseMoveEvent(e);
     auto old=drag;drag=Idle;lens=false;
-    if(old==Create && copyOnSelect && selection.width()>1 && selection.height()>1)
+    if(old==Pending) {selection=region;clearHover();}
+    if(old==Pan && selection.isEmpty())hoverAt(e->position(),e->modifiers().testFlag(Qt::ShiftModifier));
+    if((old==Create || old==Pending) && copyOnSelect && selection.width()>1 && selection.height()>1)
         return emit requested(Output::Copy);
     if(old==Draw) {
         if(isEffect(tool) && point==anchor) {
@@ -771,10 +884,19 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent *e) {
     }
     if(tool!=Tool::Select) return;
     drag=Idle;
+    if(selection.isEmpty()) {
+        hoverAt(e->position(),bypassHeld || e->modifiers().testFlag(Qt::ShiftModifier));
+        if(!region.isEmpty())selection=region;
+        clearHover();
+    }
     if(selection.width()<=1 && selection.height()<=1) selection=image.rect();
     emit requested(Output::Copy);
 }
-void Canvas::leaveEvent(QEvent *) {lens=false;update();}
+void Canvas::leaveEvent(QEvent *) {
+    lens=false;pointerHere=false;
+    if(drag==Idle)clearHover();
+    update();
+}
 void Canvas::setZoom(qreal level,QPointF center) {
     auto before=(center-origin)/scale;
     auto ratio=qBound(1.,level,100.)/zoom;
@@ -784,9 +906,27 @@ void Canvas::setZoom(qreal level,QPointF center) {
     updateLayout();
 }
 void Canvas::wheelEvent(QWheelEvent *e) {
-    if(drag==Idle && !input) setZoom(zoom*std::pow(1.18,e->angleDelta().y()/120.),e->position());
+    if(drag!=Idle || input)return;
+    if(selection.isEmpty()) {
+        hoverAt(e->position(),bypassHeld || e->modifiers().testFlag(Qt::ShiftModifier));
+        if(!e->modifiers() && levels.size()>1 && !region.isEmpty()) {
+            const int step=e->pixelDelta().y()?e->pixelDelta().y()*3:e->angleDelta().y();
+            if(step*wheelSteps<0)wheelSteps=0;
+            wheelSteps+=step;
+            const auto index=levels.indexOf(region);
+            const auto next=qBound<qsizetype>(0,index+wheelSteps/120,levels.size()-1);
+            wheelSteps%=120;
+            region=heldRegion=levels.at(next);
+            e->accept();update();return;
+        }
+    }
+    setZoom(zoom*std::pow(1.18,e->angleDelta().y()/120.),e->position());
 }
 void Canvas::keyReleaseEvent(QKeyEvent *e) {
+    if(e->key()==Qt::Key_Shift && !e->isAutoRepeat()) {
+        bypassHeld=false;
+        if(pointerHere && selection.isEmpty() && drag==Idle){hoverAt(cursorLocal,false);update();}
+    }
     if(e->key()==Qt::Key_Alt && drag==Idle && !selection.isEmpty()) {lens=false;update();}
 }
 void Canvas::keyPressEvent(QKeyEvent *e) {
@@ -796,10 +936,13 @@ void Canvas::keyPressEvent(QKeyEvent *e) {
         marks[current]=preview;drag=Idle;positionTools();update();return;
     }
     if(key==Qt::Key_Escape || (ctrl && key==Qt::Key_W)) {close();return;}
+    if(key==Qt::Key_Shift && selection.isEmpty() && drag==Idle) {
+        bypassHeld=true;clearHover();update();return;
+    }
     if (drag!=Idle) return;
     if (e->matches(QKeySequence::Undo)) return undo(false);
     if (e->matches(QKeySequence::Redo) || (ctrl && key==Qt::Key_Y)) return undo(true);
-    if (ctrl && key==Qt::Key_A) {selection=image.rect();positionTools();update();return;}
+    if (ctrl && key==Qt::Key_A) {clearHover();selection=image.rect();positionTools();update();return;}
     if (key==Qt::Key_0 && !shift) {setZoom(1,rect().center());return;}
     if (!ctrl && key==Qt::Key_C && e->modifiers().testFlag(Qt::AltModifier)) {
         qApp->clipboard()->setText(QString("%1, %2").arg(point.x()).arg(point.y()));

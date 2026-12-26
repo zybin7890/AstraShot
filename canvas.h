@@ -1,5 +1,6 @@
 #pragma once
 #include "imaging.h"
+#include "snap.h"
 #include "ui.h"
 #include <QWidget>
 #include <QPlainTextEdit>
@@ -13,6 +14,7 @@ public:
     explicit Canvas(QImage image,bool selectAll=false);
     QImage result() const { return renderArea(image,selection,marks); }
     QRect area() const { return selection; }
+    QRect preselection() const {return selection.isEmpty()?region:QRect();}
     QSize sourceSize() const { return image.size(); }
     void setTool(Tool next);
     bool copyOnSelect=false;
@@ -20,6 +22,7 @@ public:
 signals:
     void requested(Output action);
 protected:
+    bool event(QEvent *) override;
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
@@ -32,9 +35,17 @@ protected:
     void keyReleaseEvent(QKeyEvent *) override;
     bool eventFilter(QObject *,QEvent *) override;
 private:
-    enum Drag { Idle, Draw, Create, Move, Adjust, Pan, Relocate, ResizeMark, TurnMark };
+    enum Drag { Idle, Draw, Pending, Create, Move, Adjust, Pan, Relocate, ResizeMark, TurnMark };
     QImage image;
     QRect selection,original;
+    SnapIndex regions;
+    QList<QRect> levels;
+    QRect region,heldRegion;
+    QPointF cursorLocal;
+    bool pointerHere=false,outerOnly=false,bypassHeld=false;
+    int wheelSteps=0;
+    void clearHover();
+    void hoverAt(QPointF pos,bool bypass);
     qreal scale=1,zoom=1;
     QPointF origin,pan,panStart,dragOrigin;
     QPoint anchor,point;
@@ -66,6 +77,7 @@ private:
     void updateLayout();
     void positionTools();
     void actions();
+    QRect lensRect() const;
     void drawLens(QPainter &p) const;
     void commit();
     void undo(bool forward);
