@@ -423,7 +423,7 @@ Recorder::Recorder ( QRect crop, QSize source, FrameSource provider, std::unique
     auto sourceHint = label (
         synthetic                ? "测试图像 · 不访问桌面"
         : Capture::usesPortal () ? "由 KDE 选择共享的屏幕或窗口"
-                                 : "使用鼠标所在的 X11 屏幕",
+                                 : "使用鼠标所在的屏幕",
         "muted"
     );
     card->addWidget ( sourceHint, 0, Qt::AlignCenter );
@@ -594,7 +594,7 @@ void Recorder::configureFormat ()
     sound->setToolTip (
         !mp4                  ? "动图不录制声音。"
         : sound->isEnabled () ? "只录指定来源。每段录制结束后恢复无声。"
-                              : "录音需要 Debian 13 上的 KDE 桌面和本机声音服务。"
+                              : "当前环境仅支持无声录制。"
     );
     rate->clear ();
     edge->clear ();
@@ -844,18 +844,18 @@ void Recorder::choose ()
                 reset ( reason );
         }
     );
-    bool x11 = !Capture::usesPortal () && QGuiApplication::platformName () == "xcb";
-    if ( x11 )
+    const bool direct = Capture::directScreen ();
+    if ( direct )
         hide ();
     QTimer::singleShot (
         175,
         source,
-        [ this, source, x11 ]
+        [ this, source, direct ]
         {
             if ( stage != Waiting || stream != source )
                 return;
             source->begin ();
-            if ( x11 )
+            if ( direct )
                 show ();
         }
     );

@@ -22,8 +22,18 @@ const QString requestApi = "org.freedesktop.portal.Request";
 
 bool Capture::usesPortal ()
 {
+#ifdef Q_OS_WIN
+    return false;
+#else
     return QGuiApplication::platformName ().startsWith ( "wayland" )
         || qEnvironmentVariable ( "XDG_SESSION_TYPE" ) == "wayland" || qEnvironmentVariableIsSet ( "WAYLAND_DISPLAY" );
+#endif
+}
+
+bool Capture::directScreen ()
+{
+    const auto platform = QGuiApplication::platformName ();
+    return !usesPortal () && ( platform == "xcb" || platform == "windows" );
 }
 
 bool Capture::listen ( const QString& next )

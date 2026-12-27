@@ -68,8 +68,8 @@ void ScreenStream::begin ( bool includePointer )
     active = true;
     if ( !Capture::usesPortal () )
     {
-        if ( QGuiApplication::platformName () != "xcb" )
-            return fail ( "录屏需要 KDE Wayland 或 X11 图形会话。" );
+        if ( !Capture::directScreen () )
+            return fail ( "当前图形会话不支持录屏。" );
         screen = QGuiApplication::screenAt ( QCursor::pos () );
         if ( !screen )
             screen = QGuiApplication::primaryScreen ();

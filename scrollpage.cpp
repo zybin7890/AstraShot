@@ -482,20 +482,20 @@ void ScrollPage::request ()
     source      = stream;
     connect ( stream, &ScreenStream::ready, this, &ScrollPage::prepare );
     connect ( stream, &ScreenStream::interrupted, this, &ScrollPage::interrupted );
-    bool hideForX11 = !Capture::usesPortal () && qApp->platformName () == "xcb";
-    if ( hideForX11 )
+    const bool direct = Capture::directScreen ();
+    if ( direct )
         window ()->hide ();
     else
         window ()->showMinimized ();
     QTimer::singleShot (
         200,
         stream,
-        [ this, stream, hideForX11 ]
+        [ this, stream, direct ]
         {
             if ( source != stream || state != Requesting )
                 return;
             stream->begin ( false );
-            if ( hideForX11 )
+            if ( direct )
                 window ()->show ();
         }
     );

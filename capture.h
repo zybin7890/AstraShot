@@ -13,6 +13,7 @@ public:
     }
     void        request ();
     static bool usesPortal ();
+    static bool directScreen ();
 signals:
     void finished ( QImage image, QString error );
 private slots:

@@ -79,6 +79,7 @@ private:
     void                       readClipboard ();
     PinWindow*                 pin ( QImage image, PinWords words = {}, QString caption = {} );
     void                       showHome ();
+    bool                       staysInTray () const;
     bool                       output ( QWidget* sender, Output action, QImage image );
     void                       trayMenu ();
 };

@@ -1,8 +1,23 @@
 # AstraShot
 
-面向 Debian 13 x86-64、KDE Plasma 的 Qt 6 Widgets 截图与标注工具。提供独立入口和系统托盘。程序使用 C++26，工程的 C 语言标准设为 C23，无 Rust 或 WebView 依赖。
+面向 Debian 13 KDE Plasma 与 Windows 11 x64 的 Qt 6 Widgets 截图与标注工具。提供独立入口和系统托盘。程序使用 C++26，工程的 C 语言标准设为 C23，无 Rust 或 WebView 依赖。
 
 [下载最新安装包](https://github.com/zybin7890/AstraShot/releases/latest)
+
+## Windows 11 x64 便携预览
+
+完整解压后，双击 `AstraShot.exe`。拖入图片可直接标注。选好区域后按 Ctrl+T 贴图，F2 命名，回车确认或 Esc 取消。Ctrl+1 仅在主窗口获得焦点时开始截图。便携版默认关闭主窗口即退出。
+
+保留程序旁的空文件 `portable.flag`。配置、历史和导入的 PixPin 偏好存放在同目录的 `Data` 中。如需分享便携包，请使用原始 ZIP，避免带出截图历史。Windows 版支持无声录屏，需要可在 PATH 中找到的 FFmpeg。文字识别需 Tesseract 与对应语言包。公式识别、离线翻译引擎和模型均为可选组件，未包含在基础便携包中。下文的 KDE 全局快捷键、屏幕共享门户和声音来源功能适用于 Linux。
+
+构建时使用 PowerShell 7、CMake、Ninja、WinLibs GCC 16、Qt 6.9.2 MinGW x64 和 7-Zip。将 `QT_ROOT` 指向包含 bin、lib、plugins 的 Qt 前缀目录。
+
+```powershell
+$env:Path = "$env:QT_ROOT\bin;$env:Path"
+cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$env:QT_ROOT" -DBUILD_TESTING=ON
+cmake --build build-win
+./packaging/windows.ps1 -Build build-win -Qt $env:QT_ROOT -Destination dist
+```
 
 ## 在 KDE Plasma 安装
 
@@ -22,7 +37,7 @@ cmake --build build --target AstraShot
 DESTDIR="$PWD/stage" cmake --install build
 ```
 
-在 Linux 上生成 `build/astrashot`。暂存目录包含 `usr/bin/astrashot`、应用菜单入口、图标与文档。直接安装到系统时由打包方处理权限。使用 GCC 14 或更新的可识别 C++26 草案选项的编译器以及 Qt 6.5+ Widgets、DBus、Concurrent。目标环境为 Qt 6.8。Windows 的 MinGW/Qt 构建供开发和离屏测试使用，生成 AstraShot.exe。GCC 16 配合旧版 Qt 时自动加载随附的数值头兼容处理。
+在 Linux 上生成 `build/astrashot`。暂存目录包含 `usr/bin/astrashot`、应用菜单入口、图标与文档。直接安装到系统时由打包方处理权限。使用 GCC 14 或更新的可识别 C++26 草案选项的编译器以及 Qt 6.5+ Widgets、DBus、Concurrent。目标环境为 Qt 6.8。Windows 的 MinGW/Qt 构建生成 `AstraShot.exe`，可按上文生成便携 ZIP。GCC 16 配合旧版 Qt 时自动加载随附的数值头兼容处理。
 
 ## 日常使用
 
@@ -84,7 +99,7 @@ Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，�
 - 可立即开始或倒计时 1、2、3、5、10 秒。共享整个屏幕时，控制窗口也可能出现在视频内，可在倒计时期间最小化或移出选区。
 - 在录屏窗口按空格暂停或继续。暂停时保持共享连接，暂停时长不计入成片。窗口内 Ctrl+Enter 或托盘「停止录制」可正常结束。Esc 或「取消」丢弃当前段，包括尚未另存的编码结果。
 - 停止后点击「保存文件」，可以选择位置并打开文件。保存对话框取消或写入失败时仍能重新选择位置。编码期间使用临时目录，退出录屏窗口后清理。系统主动结束共享时，尽可能保留已经编码的片段。
-- Debian 13 使用系统 GStreamer 的 app、video 库及 [PipeWire 插件](https://packages.debian.org/trixie/gstreamer1.0-pipewire)，通过独立 [FFmpeg 命令](https://packages.debian.org/trixie/ffmpeg)编码。音频通过 PulseAudio 接口采集。暂停后恢复时会重新查找原设备。设备不可用时可保留已录片段。Windows 开发构建仅用于合成帧验收。
+- Debian 13 使用系统 GStreamer 的 app、video 库及 [PipeWire 插件](https://packages.debian.org/trixie/gstreamer1.0-pipewire)，通过独立 [FFmpeg 命令](https://packages.debian.org/trixie/ffmpeg)编码。音频通过 PulseAudio 接口采集。暂停后恢复时会重新查找原设备。设备不可用时可保留已录片段。Windows 便携预览通过 Qt 获取画面，仅支持无声录制。
 
 ### 贴图和文字识别
 
@@ -155,7 +170,7 @@ sudo apt install ./translateLocally-v0.0.2+8e31cff-Ubuntu-20.04.x86-64.deb ./ast
 
 在「偏好设置」点击「导入 PixPin」，选择本地 PixPinConfig.json 或已筛选的 AstraShot.pixpin.json。也可在启动前运行 `astrashot --import-pixpin /path/to/AstraShot.pixpin.json`。命令成功时退出码为 0，已运行的实例需重启才能重新读取命令行写入的设置。窗口内导入后，新开的编辑器会读取新值。
 
-Linux 配置保存在 Qt AppConfigLocation 下的 AstraShot.pixpin.json。Windows 临时开发版使用可执行文件旁的同名文件。再次导入前自动备份旧文件，损坏或无可用字段的 JSON 不会覆盖现有配置。个人文件不随程序发布。读取时只提取允许的配置项，不执行脚本，不导入账号、密钥、系统启动项、历史图像或剪贴板数据。
+Linux 配置保存在 Qt AppConfigLocation 下的 AstraShot.pixpin.json。Windows 便携版将同名文件保存在程序旁的 `Data` 中。再次导入前自动备份旧文件，损坏或无可用字段的 JSON 不会覆盖现有配置。个人文件不随程序发布。读取时只提取允许的配置项，不执行脚本，不导入账号、密钥、系统启动项、历史图像或剪贴板数据。
 
 - 迁移选框宽度、取色倍率、常用标注色、几何图形和笔画粗细、圆角、填充、文字字号与底色、马赛克强度、JPEG 质量、保存同时复制，以及可对应的托盘动作。折线宽度用于直线，马赛克笔宽用于单击打码，文字和编号按本程序的渲染方式排版。微软字体不可用时继续使用系统内的中文字体。
 - 导入全选保存类型的自动保存配置后，截图操作会在图片目录的 AstraShot/AutoSave 下额外保留 PNG。开启清理时，采用 [PixPin 文档中的预设七天](https://pixpin.cn/docs/settings/save)，仅处理此专用目录内满足本程序命名规则的早期备份。归档不等同于历史，关闭历史不会停止自动保存。部分勾选的保存类型没有明确位值映射，暂不启用。

@@ -6,9 +6,13 @@
 #include <QCommandLineParser>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDir>
 #include <QFileInfo>
+#include <QMessageBox>
+#include <QSettings>
 #include <QTextStream>
 #include <QTimer>
+#include <QTranslator>
 
 int main ( int argc, char** argv )
 {
@@ -24,6 +28,28 @@ int main ( int argc, char** argv )
     app.setOrganizationName ( "Astra" );
     app.setDesktopFileName ( "astrashot" );
     app.setApplicationVersion ( ASTRASHOT_VERSION );
+#ifdef Q_OS_WIN
+    const auto  root = QCoreApplication::applicationDirPath ();
+    QTranslator zh;
+    if ( zh.load ( "qtbase_zh_CN", root + "/translations" ) )
+        app.installTranslator ( &zh );
+    if ( QFileInfo ( root + "/portable.flag" ).isFile () )
+    {
+        const auto data = root + "/Data";
+        QSettings::setDefaultFormat ( QSettings::IniFormat );
+        QSettings::setPath ( QSettings::IniFormat, QSettings::UserScope, data );
+        QSettings::setPath ( QSettings::IniFormat, QSettings::SystemScope, data );
+        app.setProperty ( "storageRoot", data );
+        QSettings prefs;
+        if ( !QDir ().mkpath ( data ) || !prefs.isWritable () )
+        {
+            QMessageBox::warning ( nullptr, "AstraShot", "无法写入 Data。请将整个便携文件夹移到可写位置再打开。" );
+            return 2;
+        }
+        if ( !prefs.contains ( "resident" ) )
+            prefs.setValue ( "resident", false );
+    }
+#endif
     QCommandLineParser parser;
     parser.setApplicationDescription ( "AstraShot  截图、标注与贴图" );
     parser.addHelpOption ();

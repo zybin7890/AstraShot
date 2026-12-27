@@ -190,7 +190,10 @@ Studio::Studio ( bool withTray )
     auto foot = new QHBoxLayout;
     foot->addWidget ( label ( "拖入图片即可标注", "hint" ) );
     foot->addStretch ();
-    const QString platform = Capture::usesPortal () ? "Wayland" : qApp->platformName () == "xcb" ? "X11" : "";
+    const QString platform = qApp->platformName () == "windows" ? "Windows"
+                             : Capture::usesPortal ()          ? "Wayland"
+                             : qApp->platformName () == "xcb"  ? "X11"
+                                                                : "";
     if ( !platform.isEmpty () )
         foot->addWidget ( label ( platform, "hint" ) );
     if ( !QCoreApplication::applicationVersion ().isEmpty () )
@@ -514,9 +517,13 @@ void Studio::showHome ()
     raise ();
     activateWindow ();
 }
+bool Studio::staysInTray () const
+{
+    return tray && QSettings ().value ( "resident", true ).toBool ();
+}
 void Studio::closeEvent ( QCloseEvent* e )
 {
-    if ( tray && QSettings ().value ( "resident", true ).toBool () )
+    if ( staysInTray () )
     {
         hide ();
         e->ignore ();
@@ -624,7 +631,7 @@ void Studio::startCapture ( int seconds, LongWindow* join, bool copyOnSelect )
                     show ();
                 editor ( frame, false, copyOnSelect );
             }
-            else if ( restore || !tray || !error.isEmpty () )
+            else if ( restore || !staysInTray () || !error.isEmpty () )
                 showHome ();
             if ( !error.isEmpty () )
                 QMessageBox::warning ( join ? static_cast<QWidget*> ( join.data () ) : this, "截图未完成", error );
@@ -648,7 +655,7 @@ void Studio::editor ( QImage image, bool selectAll, bool copyOnSelect )
         this,
         [ this, restore ]
         {
-            if ( !recorder && !longWindow && ( restore || !tray ) )
+            if ( !recorder && !longWindow && ( restore || !staysInTray () ) )
                 show ();
         }
     );
@@ -724,7 +731,7 @@ void Studio::openRecorder ( QRect region, QSize original, bool fromCanvas )
     }
     if ( busy || ( active && !fromCanvas ) )
         return;
-    bool restore = isVisible () || fromCanvas || !tray;
+    bool restore = isVisible () || fromCanvas || !staysInTray ();
     hide ();
     auto panel = new Recorder ( region, original );
     recorder   = panel;
@@ -765,7 +772,7 @@ void Studio::startLong ( QImage first, QRect crop, QSize full )
         longWindow->activateWindow ();
         return;
     }
-    const bool restore = isVisible () || active || !tray;
+    const bool restore = isVisible () || active || !staysInTray ();
     hide ();
     auto w     = new LongWindow ( first, crop, full );
     longWindow = w;
@@ -986,7 +993,7 @@ PinWindow* Studio::pin ( QImage image, PinWords words, QString caption )
         this,
         [ this ]
         {
-            if ( !tray && !active && !busy )
+            if ( !active && !busy && ( !tray || ( pins.isEmpty () && !staysInTray () ) ) )
                 show ();
         }
     );
@@ -1061,7 +1068,7 @@ void Studio::clipboardPin ()
         this,
         [ this ]
         {
-            if ( !tray && pins.isEmpty () )
+            if ( pins.isEmpty () && !staysInTray () )
                 showHome ();
         }
     );
@@ -1331,7 +1338,9 @@ void Studio::settings ()
     auto profileLine = label (
         PixProfile::values ().isEmpty () ? "可从 PixPinConfig.json 迁移标注和保存偏好。"
         : PixProfile::values ().value ( "Save.AutoSave.enable" ).toBool ()
-            ? "已导入 PixPin · 自动保存到图片目录下的 AstraShot/AutoSave"
+            ? ( qApp->property ( "storageRoot" ).toString ().isEmpty ()
+                    ? "已导入 PixPin · 自动保存到图片目录下的 AstraShot/AutoSave"
+                    : "已导入 PixPin · 自动保存到 Data/AstraShot/AutoSave" )
             : "已导入 PixPin 标注和保存偏好",
         "muted"
     );

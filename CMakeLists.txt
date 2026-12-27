@@ -36,6 +36,23 @@ add_executable(AstraShot main.cpp)
 target_compile_definitions(AstraShot PRIVATE ASTRASHOT_VERSION="${PROJECT_VERSION}")
 set_target_properties(AstraShot PROPERTIES qt_no_entrypoint TRUE)
 target_link_libraries(AstraShot PRIVATE shot_core)
+if(WIN32)
+    set_target_properties(AstraShot PROPERTIES WIN32_EXECUTABLE TRUE)
+    set(app AstraShot)
+    set(ICON "${CMAKE_CURRENT_SOURCE_DIR}/packaging/AstraShot.ico")
+    configure_file(packaging/version.rc.in AstraShot.rc @ONLY)
+    if(MINGW)
+        # Keep the resource compiler independent of Qt include paths containing spaces.
+        add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/AstraShot.res.o"
+            COMMAND "${CMAKE_RC_COMPILER}" -O coff -i AstraShot.rc -o AstraShot.res.o
+            DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/AstraShot.rc" "${ICON}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+        target_sources(AstraShot PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/AstraShot.res.o")
+    else()
+        set_target_properties(AstraShot PROPERTIES qt_no_entrypoint FALSE)
+        target_sources(AstraShot PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/AstraShot.rc")
+    endif()
+endif()
 if(UNIX AND NOT APPLE)
     set_target_properties(AstraShot PROPERTIES OUTPUT_NAME astrashot)
     install(TARGETS AstraShot RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
