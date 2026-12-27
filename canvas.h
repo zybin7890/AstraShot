@@ -20,7 +20,9 @@ enum class Output
     OCR,
     Long,
     Record,
-    Formula
+    Formula,
+    Translate,
+    CopyText
 };
 // Reuse a selection with a fresh screenshot without retaining the pixels.
 struct CropRecord

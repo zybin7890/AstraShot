@@ -410,6 +410,7 @@ class Review final : public RecognitionDialog
     QPushButton*    translate;
     QString         language = QSettings ().value ( "language", "chi_sim+eng" ).toString ();
     bool            loaded   = false;
+    const Output    action;
 
     bool tableMode () const
     {
@@ -642,20 +643,26 @@ class Review final : public RecognitionDialog
                 else
                 {
                     fill ( readPinWords ( process->readAllStandardOutput (), size ), rules );
+                    if ( isVisible () && translate->isEnabled () && action == Output::Translate )
+                        translate->click ();
+                    else if ( isVisible () && copy->isEnabled () && action == Output::CopyText )
+                        copy->click ();
                 }
                 process->deleteLater ();
             }
         );
-        process->start ( engine, { "stdin", "stdout", "-l", language, "--psm", "6", "tsv" } );
+        startTesseract ( process, engine, language );
         process->write ( input.png );
         process->closeWriteChannel ();
     }
 
 public:
-    explicit Review ( QWidget* parent )
+    Review ( QWidget* parent, Output requested )
         : RecognitionDialog ( parent )
+        , action ( requested )
     {
-        setWindowTitle ( "AstraShot · 文字识别" );
+        const QString title = action == Output::Translate ? "截图翻译" : "文字识别";
+        setWindowTitle ( "AstraShot · " + title );
         setAttribute ( Qt::WA_DeleteOnClose );
         setObjectName ( "recognition" );
         resize ( 766, 580 );
@@ -663,7 +670,7 @@ public:
         box->setContentsMargins ( 22, 20, 22, 20 );
         box->setSpacing ( 12 );
         auto* top = new QHBoxLayout;
-        top->addWidget ( label ( "文字识别", "title" ) );
+        top->addWidget ( label ( title, "title" ) );
         top->addSpacing ( 5 );
         top->addWidget ( label ( "本机处理", "badge" ) );
         top->addStretch ();
@@ -880,7 +887,7 @@ public:
     void start ( QImage image )
     {
         original->setImage ( image );
-        const auto exe = QStandardPaths::findExecutable ( "tesseract" );
+        const auto exe = tesseractExecutable ();
         if ( exe.isEmpty () )
         {
             notice->setText ( "未找到 Tesseract。请安装 tesseract-ocr 和对应的语言包。" );
@@ -910,9 +917,9 @@ public:
 };
 } // namespace
 
-void recognize ( QImage image, QWidget* parent )
+void recognize ( QImage image, QWidget* parent, Output action )
 {
-    auto* review = new Review ( parent );
+    auto* review = new Review ( parent, action );
     review->show ();
     review->start ( std::move ( image ) );
 }

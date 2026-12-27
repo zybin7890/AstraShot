@@ -486,7 +486,7 @@ void PinWindow::toggleText ()
         return;
     }
     identify->setChecked ( false );
-    const auto exe = QStandardPaths::findExecutable ( "tesseract" );
+    const auto exe = tesseractExecutable ();
     if ( exe.isEmpty () )
     {
         hint ( "请先安装 tesseract-ocr 和语言包" );
@@ -535,7 +535,7 @@ void PinWindow::toggleText ()
         }
     );
     const auto language = QSettings ().value ( "language", "chi_sim+eng" ).toString ();
-    process->start ( exe, { "stdin", "stdout", "-l", language, "--psm", "6", "tsv" } );
+    startTesseract ( process, exe, language );
     process->write ( input.data () );
     process->closeWriteChannel ();
 }
@@ -590,7 +590,18 @@ bool PinWindow::focusNextPrevChild ( bool forward )
 }
 void PinWindow::keyPressEvent ( QKeyEvent* e )
 {
-    if ( e->matches ( QKeySequence::Copy ) )
+    const auto translate = PixProfile::translationKey ();
+    if ( !e->modifiers () && !translate.isEmpty () && e->key () == translate.front ().unicode () )
+    {
+        if ( !e->isAutoRepeat () )
+            emit action ( Output::Translate, image );
+    }
+    else if ( e->modifiers () == Qt::ShiftModifier && ( e->key () == Qt::Key_C || e->key () == Qt::Key_F ) )
+    {
+        if ( !e->isAutoRepeat () )
+            emit action ( e->key () == Qt::Key_C ? Output::CopyText : Output::Formula, image );
+    }
+    else if ( e->matches ( QKeySequence::Copy ) )
     {
         const auto value = selectedText ();
         if ( value.isEmpty () )
@@ -607,6 +618,8 @@ void PinWindow::keyPressEvent ( QKeyEvent* e )
         extent = int ( words.size () ) - 1;
         update ();
     }
+    else if ( e->key () == Qt::Key_S && e->modifiers () == ( Qt::ControlModifier | Qt::ShiftModifier ) )
+        emit action ( Output::QuickSave, image );
     else if ( e->matches ( QKeySequence::Save ) )
         emit action ( Output::Save, image );
     else if ( e->key () == Qt::Key_Escape )
@@ -713,7 +726,22 @@ void PinWindow::menu ( QPoint pos )
         }
     );
     popup.addAction (
-        "公式识别\tShift+E",
+        "识别并复制文字\tShift+C",
+        [ this ]
+        {
+            emit action ( Output::CopyText, image );
+        }
+    );
+    const auto translate = PixProfile::translationKey ();
+    popup.addAction (
+        translate.isEmpty () ? QString ( "翻译" ) : "翻译\t" + translate,
+        [ this ]
+        {
+            emit action ( Output::Translate, image );
+        }
+    );
+    popup.addAction (
+        "公式识别\tShift+F",
         [ this ]
         {
             emit action ( Output::Formula, image );

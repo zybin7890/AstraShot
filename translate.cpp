@@ -63,7 +63,8 @@ class Translation final : public QDialog
     QLabel*         targetName = label ( "译文", "section" );
     QLabel*         count      = label ( "", "hint" );
     QPushButton *   select, *swap, *go, *copy;
-    QString         engine = QStandardPaths::findExecutable ( "translateLocally" );
+    QString         engine;
+    QStringList     prefix;
     QList<Model>    models;
     int             current   = -1;
     QProcess*       active    = nullptr;
@@ -136,6 +137,10 @@ class Translation final : public QDialog
         auto  env        = QProcessEnvironment::systemEnvironment ();
         env.remove ( "QT_PLUGIN_PATH" );
         env.remove ( "QML2_IMPORT_PATH" );
+        if ( !prefix.isEmpty () )
+            for ( const auto& key : env.keys () )
+                if ( key.startsWith ( "NODE_", Qt::CaseInsensitive ) )
+                    env.remove ( key );
         env.insert ( "QT_QPA_PLATFORM", "offscreen" );
         env.insert ( "LC_ALL", "C.UTF-8" );
         if ( !folder.isEmpty () )
@@ -181,7 +186,7 @@ class Translation final : public QDialog
                 p->closeWriteChannel ();
             }
         );
-        p->start ( engine, args );
+        p->start ( engine, prefix + args );
     }
     void run ()
     {
@@ -274,6 +279,18 @@ class Translation final : public QDialog
     }
     void discover ()
     {
+#ifdef Q_OS_WIN
+        const auto folderPath = QCoreApplication::applicationDirPath () + "/Tools/Translate/";
+        if ( QFileInfo ( folderPath + "node.exe" ).isFile () && QFileInfo ( folderPath + "bridge.cjs" ).isFile () )
+        {
+            engine = folderPath + "node.exe";
+            prefix = { "--permission",
+                       "--allow-fs-read=" + QDir::toNativeSeparators ( QDir::cleanPath ( folderPath ) ),
+                       folderPath + "bridge.cjs" };
+        }
+#endif
+        if ( engine.isEmpty () )
+            engine = QStandardPaths::findExecutable ( "translateLocally" );
         if ( engine.isEmpty () )
         {
             hint->setText ( "请先安装 translateLocally 和所需的语言包。" );
@@ -293,7 +310,7 @@ class Translation final : public QDialog
             );
         };
         const QString folder = "/usr/share/astrashot/languages";
-        if ( !QDir ( folder + "/translateLocally" ).exists () )
+        if ( !prefix.isEmpty () || !QDir ( folder + "/translateLocally" ).exists () )
         {
             personal ();
             return;

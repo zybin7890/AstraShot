@@ -1,4 +1,5 @@
 #include "studio.h"
+#include "profile.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -132,6 +133,62 @@ private slots:
             QVERIFY ( seen );
             QCOMPARE ( pin.caption (), QString ( step == 0 ? "初始名称" : step == 1 ? "临时贴图" : "" ) );
         }
+    }
+    void importedShortcuts ()
+    {
+        QTemporaryDir temp;
+        QVERIFY ( temp.isValid () );
+        const auto old = qApp->property ( "storageRoot" );
+        const auto restore = qScopeGuard (
+            [ old ]
+            {
+                qApp->setProperty ( "storageRoot", old );
+                PixProfile::load ();
+            }
+        );
+        qApp->setProperty ( "storageRoot", temp.path () );
+        QFile source ( temp.filePath ( "keys.json" ) );
+        QVERIFY ( source.open ( QIODevice::WriteOnly ) );
+        source.write ( "{\"BIShortcut.pixpin.67#s.win\":{\"v\":\"f\"}}" );
+        source.close ();
+        QString error;
+        QVERIFY2 ( PixProfile::importFile ( source.fileName (), error ), qPrintable ( error ) );
+        PixProfile::load ();
+        QCOMPARE ( PixProfile::translationKey (), QStringLiteral ( "F" ) );
+        QImage image ( 640, 360, QImage::Format_RGB32 );
+        image.fill ( Qt::white );
+        Canvas canvas ( image, true );
+        PinWindow pin ( image );
+        QList<Output> actions;
+        auto collect = [ &actions ] ( Output op )
+        {
+            actions.append ( op );
+        };
+        connect ( &canvas, &Canvas::requested, &canvas, collect );
+        connect ( &pin, &PinWindow::action, &pin, collect );
+        for ( QWidget* target : QList<QWidget*>{ &canvas, &pin } )
+        {
+            actions.clear ();
+            QTest::keyClick ( target, Qt::Key_F, Qt::ControlModifier );
+            QVERIFY ( actions.isEmpty () );
+            QTest::keyClick ( target, Qt::Key_F );
+            QTest::keyClick ( target, Qt::Key_F, Qt::ShiftModifier );
+            QTest::keyClick ( target, Qt::Key_C, Qt::ShiftModifier );
+            QTest::keyClick ( target, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier );
+            QTest::keyClick ( target, Qt::Key_E );
+            const QList<Output> wanted{
+                Output::Translate, Output::Formula, Output::CopyText, Output::QuickSave, Output::OCR
+            };
+            QCOMPARE ( actions, wanted );
+        }
+        QVERIFY ( source.open ( QIODevice::WriteOnly | QIODevice::Truncate ) );
+        source.write ( "{\"BIShortcut.pixpin.67#s.win\":\"\"}" );
+        source.close ();
+        QVERIFY ( PixProfile::importFile ( source.fileName (), error ) );
+        actions.clear ();
+        QTest::keyClick ( &canvas, Qt::Key_F );
+        QTest::keyClick ( &pin, Qt::Key_F );
+        QVERIFY ( actions.isEmpty () );
     }
     void standardActions ()
     {

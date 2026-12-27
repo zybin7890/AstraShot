@@ -1,6 +1,8 @@
 # Third-party notices
 
-The application code is licensed under LicenseRef-MIT-NC-No-Rust. Each component below retains its own license. Windows releases carry license texts in the licenses directory. The optional external programs FFmpeg, Tesseract and translateLocally are not included.
+The application code is licensed under LicenseRef-MIT-NC-No-Rust. Each component below retains its own license. Windows releases carry license texts in the licenses directory. The base build script does not collect external programs. The Windows shortcut release adds Tesseract and simplified Chinese and English data under `Tools/OCR`. The distribution includes each package's notices and links to corresponding sources in `Tools/OCR/SOURCES.md`. FFmpeg and translateLocally are not distributed.
+
+The optional translation archive includes Node.js, the BrowserMT C++ engine compiled to WebAssembly, and Mozilla model files. See `Tools/Translate/NOTICE.txt`, the licenses in that directory, and the adapter source in `packaging/translation/bridge.cjs`. The optional formula archive uses ONNX Runtime with RapidLaTeXOCR models. See `licenses/AstraShot-Formula/SOURCES.md` in that archive and `formula/main.cpp` in this repository. Third-party files keep their own licenses. The applications communicate with these command-line tools through standard input and output.
 
 ## Desktop runtime
 

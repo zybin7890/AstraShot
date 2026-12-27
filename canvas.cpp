@@ -307,7 +307,9 @@ void Canvas::actions ()
                  ) )
             << actionButton (
                    Scan,
-                   "文字识别  E\n公式识别  Shift+E",
+                   QString ( "文字识别  E\n复制文字  Shift+C\n公式识别  Shift+F" )
+                       + ( PixProfile::translationKey ().isEmpty () ? QString ()
+                                                                    : "\n翻译  " + PixProfile::translationKey () ),
                    [ this ]
                    {
                        emit requested ( Output::OCR );
@@ -1794,6 +1796,19 @@ void Canvas::keyPressEvent ( QKeyEvent* e )
     if ( key == Qt::Key_0 && !shift )
     {
         setZoom ( 1, rect ().center () );
+        return;
+    }
+    if ( e->modifiers () == Qt::ShiftModifier && ( key == Qt::Key_C || key == Qt::Key_F ) )
+    {
+        if ( !e->isAutoRepeat () && !selection.isEmpty () )
+            emit requested ( key == Qt::Key_C ? Output::CopyText : Output::Formula );
+        return;
+    }
+    if ( const auto translate = PixProfile::translationKey ();
+         !e->modifiers () && !translate.isEmpty () && key == translate.front ().unicode () )
+    {
+        if ( !e->isAutoRepeat () && !selection.isEmpty () )
+            emit requested ( Output::Translate );
         return;
     }
     if ( !ctrl && key == Qt::Key_C && e->modifiers ().testFlag ( Qt::AltModifier ) )

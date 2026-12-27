@@ -177,7 +177,7 @@ private:
     bool              rollback ( const QImage& next );
     void              import ();
 };
-void        recognize ( QImage image, QWidget* parent = nullptr );
+void        recognize ( QImage image, QWidget* parent = nullptr, Output action = Output::OCR );
 void        recognizeFormula ( QImage image, QWidget* parent = nullptr );
 QStringList selectImages ( QWidget* parent, bool many, bool horizontal = false );
 bool        saveAs ( QWidget* parent, const QImage& image, bool quick );

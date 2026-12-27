@@ -1,16 +1,27 @@
 #pragma once
+#include <QObject>
+#ifdef Q_OS_WIN
+#include <QAbstractNativeEventFilter>
+#include <QMap>
+#else
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusObjectPath>
 #include <QTimer>
 #include <QVariantMap>
 
-class QWidget;
 using ShortcutList = QList<QPair<QString, QVariantMap>>;
+#endif
+
+class QWidget;
 
 class GlobalKeys final
     : public QObject
+#ifdef Q_OS_WIN
+    , private QAbstractNativeEventFilter
+#else
     , protected QDBusContext
+#endif
 {
     Q_OBJECT
 public:
@@ -18,9 +29,24 @@ public:
     ~GlobalKeys () override;
     void restore ();
     void settings ( QWidget* parent );
+#ifdef Q_OS_WIN
+    QString registrationIssue () const
+    {
+        return note;
+    }
+#endif
 signals:
     void activated ( QString command );
     void changed ();
+#ifdef Q_OS_WIN
+private:
+    QMap<int, QString> active;
+    QString            note;
+    bool               editing = false;
+    bool               nativeEventFilter ( const QByteArray& type, void* message, qintptr* result ) override;
+    void               release ();
+    QString            registerKeys ( const QMap<QString, QString>& shortcuts );
+#else
 private slots:
     void response ( uint result, const QVariantMap& data );
     void trigger (
@@ -44,4 +70,5 @@ private:
     void                   close ();
     void                   fail ( QString message );
     void                   update ( const ShortcutList& shortcuts );
+#endif
 };

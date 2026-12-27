@@ -83,8 +83,7 @@ QJsonObject extract ( const QJsonObject& source )
         if ( !clean.isEmpty () )
             result.insert ( key, QJsonObject{ { "v", clean } } );
     }
-    // Numeric IDs vary by PixPin release. Preserve simple keys without
-    // executing the source program's actions or assigning an unknown binding.
+    // Retain only single, printable keys. Unmapped IDs remain inert.
     for ( const QString id : { "Text.1", "pixpin.1", "pixpin.12", "pixpin.13", "pixpin.14", "pixpin.15", "pixpin.67" } )
     {
         auto key = "BIShortcut." + id + "#s.win";
@@ -95,6 +94,10 @@ QJsonObject extract ( const QJsonObject& source )
     return result;
 }
 } // namespace
+QString translationKey ()
+{
+    return data.value ( "BIShortcut.pixpin.67#s.win" ).toString ().toUpper ();
+}
 QString filePath ()
 {
     auto root = qApp->property ( "storageRoot" ).toString ();

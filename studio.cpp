@@ -286,10 +286,43 @@ Studio::Studio ( bool withTray )
             settings ();
         }
     );
-#ifdef Q_OS_LINUX
+#if defined( Q_OS_LINUX ) || defined( Q_OS_WIN )
     if ( withTray )
     {
         globalKeys = new GlobalKeys ( this );
+#ifdef Q_OS_WIN
+        auto* issue = new QPushButton;
+        issue->setObjectName ( "shortcutConflict" );
+        issue->setFlat ( true );
+        issue->setCursor ( Qt::PointingHandCursor );
+        issue->setStyleSheet (
+            "QPushButton{font-size:12px;color:#9f480c;background:#fff4e5;border:0;border-radius:5px;padding:3px 8px;}"
+            "QPushButton:hover,QPushButton:focus{background:#ffe8c8;}"
+        );
+        issue->hide ();
+        foot->insertWidget ( 1, issue );
+        connect (
+            globalKeys,
+            &GlobalKeys::changed,
+            this,
+            [ this, issue ]
+            {
+                const auto message = globalKeys->registrationIssue ();
+                issue->setText ( message.section ( QChar ( 0xff0c ), 0, 0 ) + "  ·  快捷键设置" );
+                issue->setToolTip ( message );
+                issue->setVisible ( !message.isEmpty () );
+            }
+        );
+        connect (
+            issue,
+            &QPushButton::clicked,
+            this,
+            [ this ]
+            {
+                globalKeys->settings ( this );
+            }
+        );
+#endif
         connect (
             globalKeys,
             &GlobalKeys::activated,
@@ -542,6 +575,16 @@ void Studio::invoke ( const QString& command )
         openRecorder ();
     else if ( command == "pin" )
         clipboardPin ();
+    else if ( command == "toggle" )
+        togglePins ();
+    else if ( command == "restore" )
+        restorePin ();
+    else if ( command == "closePins" )
+        closeUnlocked ();
+    else if ( command == "delay" )
+        startCapture ( QSettings ().value ( "delay", 3 ).toInt () );
+    else if ( command == "copy" )
+        startCapture ( 0, nullptr, true );
     else if ( command == "stitch" )
         startLong ();
     else if ( command == "tray" && tray )
@@ -687,9 +730,9 @@ void Studio::editor ( QImage image, bool selectAll, bool copyOnSelect )
                 if ( !archived )
                     QMessageBox::warning ( c, "自动保存失败", error );
             }
-            if ( action == Output::OCR )
+            if ( action == Output::OCR || action == Output::Translate || action == Output::CopyText )
             {
-                recognize ( result, c );
+                recognize ( result, c, action );
                 return;
             }
             if ( action == Output::Formula )
@@ -851,7 +894,9 @@ bool Studio::output ( QWidget* parent, Output action, QImage frame )
         qApp->clipboard ()->setImage ( frame );
         break;
     case Output::OCR:
-        recognize ( frame, parent );
+    case Output::Translate:
+    case Output::CopyText:
+        recognize ( frame, parent, action );
         return true;
     case Output::Formula:
         recognizeFormula ( frame, parent );
