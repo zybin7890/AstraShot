@@ -260,10 +260,11 @@ private slots:
         QVERIFY ( blank.isValid () );
         qputenv ( "PATH", blank.path ().toUtf8 () );
         translateText ( "Keep the original", &host );
+        // The dialog defers discovery until the first event loop turn.
+        QCoreApplication::processEvents ();
         qputenv ( "PATH", path );
         auto* d = host.findChild<QDialog*> ( "translation" );
         QVERIFY ( d );
-        QCoreApplication::processEvents ();
         auto* source = d->findChild<QPlainTextEdit*> ( "translateSource" );
         auto* target = d->findChild<QPlainTextEdit*> ( "translateOutput" );
         auto* copy   = d->findChild<QPushButton*> ( "copyTranslation" );
