@@ -467,23 +467,33 @@ QString matrixReading (
         }
         return values;
     };
-    // Long repeated sequences confuse the autoregressive decoder. Use at
-    // most two groups of up to eight cells, and require two agreeing votes.
+    auto consensus = [ & ] ( int start, int end ) -> QStringList
+    {
+        auto a = read ( start, end, '=', 12 ), b = read ( start, end, '+', 14 );
+        if ( a == b )
+            return a;
+        auto c = b.isEmpty () ? read ( start, end, '+', 12 ) : read ( start, end, '=', 14 );
+        return c == a || c == b ? c : QStringList{};
+    };
     QStringList values;
     for ( int start = 0; start < n; )
     {
-        const int end = n - start > 8 ? n / 2 : n;
-        auto      a = read ( start, end, '=', 12 ), b = read ( start, end, '+', 14 );
-        if ( a.isEmpty () || a != b )
+        const int end   = n - start > 8 ? n / 2 : n;
+        auto      group = consensus ( start, end );
+        // Long or repetitive runs may lose a cell. Split a rejected run
+        // once, keeping at least three cells and two agreeing reads per half.
+        if ( group.isEmpty () && end - start >= 6 )
         {
-            if ( a.isEmpty () && b.isEmpty () )
+            const int  mid  = ( start + end ) / 2;
+            const auto left = consensus ( start, mid );
+            if ( left.isEmpty () )
                 return {};
-            auto c = b.isEmpty () ? read ( start, end, '+', 12 ) : read ( start, end, '=', 14 );
-            if ( c.isEmpty () || ( c != a && c != b ) )
-                return {};
-            a = c;
+            values += left;
+            group = consensus ( mid, end );
         }
-        values += a;
+        if ( group.isEmpty () )
+            return {};
+        values += group;
         start = end;
     }
     QStringList lines;

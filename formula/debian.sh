@@ -8,7 +8,8 @@ dest=${2:-"$src/../dist"}
 name=astrashot-formula
 arch=$(dpkg --print-architecture)
 [[ $arch == amd64 ]]
-version=$(sed -n 's/^project(AstraShot VERSION \([0-9.]*\) LANGUAGES.*/\1/p' "$src/../CMakeLists.txt")
+# This optional package has its own release cycle.
+version=1.8.1
 dpkg --validate-version "$version"
 mkdir -p -- "$dest"
 dest=$(realpath -- "$dest")
