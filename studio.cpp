@@ -642,11 +642,21 @@ void Studio::editor ( QImage image, bool selectAll, bool copyOnSelect )
     auto c          = new Canvas ( image, selectAll, selectAll ? QList<CropRecord> () : recentCrops );
     active          = c;
     c->copyOnSelect = copyOnSelect;
+    const auto restoreHome = connect (
+        c,
+        &QObject::destroyed,
+        this,
+        [ this, restore ]
+        {
+            if ( !recorder && !longWindow && ( restore || !tray ) )
+                show ();
+        }
+    );
     connect (
         c,
         &Canvas::requested,
         this,
-        [ this, c, selectAll, archived = selectAll ] ( Output action ) mutable
+        [ this, c, restoreHome, selectAll, archived = selectAll ] ( Output action ) mutable
         {
             if ( action == Output::Record )
             {
@@ -682,6 +692,9 @@ void Studio::editor ( QImage image, bool selectAll, bool copyOnSelect )
             }
             if ( output ( c, action, result ) )
             {
+                // Mapping the history window after the pin hides it and takes keyboard focus on Wayland.
+                if ( action == Output::Pin )
+                    disconnect ( restoreHome );
                 const int limit = qBound ( 0, QSettings ().value ( "history", 20 ).toInt (), 100 );
                 if ( !selectAll && limit > 0 )
                 {
@@ -693,17 +706,6 @@ void Studio::editor ( QImage image, bool selectAll, bool copyOnSelect )
                 }
                 c->close ();
             }
-        }
-    );
-    connect (
-        c,
-        &QObject::destroyed,
-        this,
-        [ this, restore ]
-        {
-            active = nullptr;
-            if ( !recorder && !longWindow && ( restore || !tray ) )
-                show ();
         }
     );
     if ( auto screen = QGuiApplication::screenAt ( QCursor::pos () ) )

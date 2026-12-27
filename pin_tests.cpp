@@ -200,6 +200,34 @@ private slots:
         QCOMPARE ( pin.selectedText (), QStringLiteral ( "North Bay 2026" ) );
         capture ( pin, "note" );
     }
+    void pinFromEditor ()
+    {
+        Studio app ( false );
+        app.show ();
+        QImage image ( 360, 180, QImage::Format_RGB32 );
+        image.fill ( Qt::white );
+        auto open = [ & ]
+        {
+            app.editor ( image, true );
+            for ( auto window : qApp->topLevelWidgets () )
+                if ( auto canvas = qobject_cast<Canvas*> ( window ); canvas && canvas->isVisible () )
+                    return QPointer<Canvas> ( canvas );
+            return QPointer<Canvas> ();
+        };
+        auto canvas = open ();
+        QVERIFY ( canvas && !app.isVisible () );
+        QTest::keyClick ( canvas, Qt::Key_T, Qt::ControlModifier );
+        QTRY_VERIFY ( canvas.isNull () );
+        QPointer<PinWindow> pin = visiblePin ();
+        QVERIFY ( pin && !app.isVisible () );
+        QTest::keyClick ( pin, Qt::Key_Escape );
+        QTRY_VERIFY ( pin.isNull () && app.isVisible () );
+
+        canvas = open ();
+        QVERIFY ( canvas && !app.isVisible () );
+        QTest::keyClick ( canvas, Qt::Key_Escape );
+        QTRY_VERIFY ( canvas.isNull () && app.isVisible () );
+    }
     void switchAndRestore ()
     {
         Studio app ( false );
