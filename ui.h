@@ -51,7 +51,11 @@ enum Icon
     Stop,
     Translate,
     Exchange,
-    Formula
+    Formula,
+    FreeSelect,
+    PolygonSelect,
+    RegionsSelect,
+    RoundCorners
 };
 QIcon        glyph ( Icon shape, QColor color = QColor ( "#263D4A" ) );
 QPushButton* button ( QString text, Icon shape, QString kind, std::function<void ()> onClick );

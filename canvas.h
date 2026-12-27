@@ -3,9 +3,12 @@
 #include "snap.h"
 #include "ui.h"
 
+#include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QRegion>
 #include <QWidget>
 class QSpinBox;
+class QSlider;
 class QComboBox;
 
 enum class Output
@@ -19,16 +22,26 @@ enum class Output
     Record,
     Formula
 };
+// Reuse a selection with a fresh screenshot without retaining the pixels.
+struct CropRecord
+{
+    QSize        sourceSize;
+    QRect        rect;
+    QPainterPath contour;
+    int          radius                                 = 0;
+    bool         operator== ( const CropRecord& ) const = default;
+};
 class Canvas final : public QWidget
 {
     Q_OBJECT
 public:
-    explicit Canvas ( QImage image, bool selectAll = false );
-    QImage result () const
+    explicit Canvas ( QImage image, bool selectAll = false, const QList<CropRecord>& recent = {} );
+    CropRecord cropRecord () const
     {
-        return renderArea ( image, selection, marks );
+        return { image.size (), selection, cutout, rounding };
     }
-    QRect area () const
+    QImage result () const;
+    QRect  area () const
     {
         return selection;
     }
@@ -72,11 +85,57 @@ private:
         Pan,
         Relocate,
         ResizeMark,
-        TurnMark
+        TurnMark,
+        Trace,
+        Compose
     };
+    enum class Mode
+    {
+        Rect,
+        Lasso,
+        Polygon,
+        Multiple
+    };
+    Mode                       mode = Mode::Rect;
+    QPolygonF                  vertices;
+    QPainterPath               cutout;
+    static inline const QColor accent{ "#019489" };
+    QList<CropRecord>          recentCrops;
+    int                        recentIndex = -1;
+    void                       recallCrop ( bool next );
+    QList<QRegion>             pieces, futurePieces;
+    bool                       reducing = false;
+    int                        rounding = 0;
+    QWidget *                  modeBar, *cornerBar;
+    QList<QPushButton*>        modeButtons;
+    QPushButton *              subtract, *complete, *cornerButton, *recordButton, *scrollButton;
+    QSlider*                   radiusSlider;
+    QSpinBox*                  cornerEdit;
+    void                       buildSelectionTools ();
+    void                       positionSelectionTools ();
+    void                       chooseMode ( Mode next );
+    void                       discardDraft ();
+    bool                       pickPoint ( QMouseEvent* e );
+    QPointF                    cropVertex ( QPointF pos ) const;
+    void                       finishDraft ();
+    void                       addPiece ( const QRect& area );
+    void                       stepPiece ( bool forward );
+    QPainterPath               regionPath () const;
+    QPainterPath               selectedPath () const;
+    bool                       shaped () const
+    {
+        return !cutout.isEmpty () || rounding > 0;
+    }
+    bool canSnap () const
+    {
+        return mode == Mode::Rect || mode == Mode::Multiple;
+    }
+    void                drawSelectionDraft ( QPainter& p ) const;
     QImage              image;
     QRect               selection, original;
     SnapIndex           regions;
+    bool                snapRequested = false;
+    void                ensureRegions ();
     QList<QRect>        levels;
     QRect               region, heldRegion;
     QPointF             cursorLocal;

@@ -36,26 +36,7 @@ QIcon glyph ( Icon icon, QColor c )
     switch ( icon )
     {
     case Logo:
-    {
-        QLinearGradient g ( 2, 1, 21, 24 );
-        g.setColorAt ( 0, QColor ( "#26decc" ) );
-        g.setColorAt ( 1, QColor ( "#06777b" ) );
-        p.setPen ( Qt::NoPen );
-        p.setBrush ( g );
-        p.drawRoundedRect ( QRectF ( 0, 0, 24, 24 ), 6, 6 );
-        p.setPen ( QPen ( Qt::white, 1.7, Qt::SolidLine, Qt::RoundCap ) );
-        p.translate ( 3, 3 );
-        p.scale ( .75, .75 );
-        corners ();
-        QPainterPath s;
-        s.moveTo ( 12, 5 );
-        s.quadTo ( 13, 11, 19, 12 );
-        s.quadTo ( 13, 13, 12, 19 );
-        s.quadTo ( 11, 13, 5, 12 );
-        s.quadTo ( 11, 11, 12, 5 );
-        p.fillPath ( s, QColor ( "#fffbcb" ) );
-        break;
-    }
+        return QIcon ( ":/astrashot.png" );
     case Record:
         circle ( 12, 12, 9 );
         p.setBrush ( c );
@@ -85,6 +66,41 @@ QIcon glyph ( Icon icon, QColor c )
     case Box:
         p.drawRoundedRect ( QRectF ( 3, 5, 18, 14 ), 2, 2 );
         break;
+    case FreeSelect:
+    {
+        QPainterPath rope;
+        rope.moveTo ( 7, 16 );
+        rope.cubicTo ( -2, 12, 5, 3, 13, 4 );
+        rope.cubicTo ( 23, 4, 24, 14, 15, 16 );
+        rope.cubicTo ( 6, 19, 4, 12, 8, 12 );
+        rope.cubicTo ( 13, 12, 13, 21, 5, 21 );
+        p.drawPath ( rope );
+        break;
+    }
+    case PolygonSelect:
+        stroke ( { { 4, 16 }, { 7, 4 }, { 20, 8 }, { 17, 20 }, { 4, 16 } } );
+        p.setBrush ( c );
+        for ( auto point : { QPoint ( 4, 16 ), QPoint ( 7, 4 ), QPoint ( 20, 8 ), QPoint ( 17, 20 ) } )
+            p.drawEllipse ( point, 1, 1 );
+        break;
+    case RegionsSelect:
+        p.drawRoundedRect ( QRectF ( 3, 4, 13, 11 ), 2, 2 );
+        stroke ( { { 9, 18 }, { 9, 20 }, { 20, 20 }, { 21, 19 }, { 21, 9 }, { 19, 9 } } );
+        break;
+    case RoundCorners:
+    {
+        QPainterPath corner;
+        corner.moveTo ( 4, 20 );
+        corner.lineTo ( 4, 12 );
+        corner.quadTo ( 4, 4, 12, 4 );
+        corner.lineTo ( 20, 4 );
+        corner.lineTo ( 20, 20 );
+        corner.closeSubpath ();
+        p.drawPath ( corner );
+        p.setBrush ( c );
+        p.drawEllipse ( QPointF ( 11.5, 11.5 ), 1.3, 1.3 );
+        break;
+    }
     case Oval:
         p.drawEllipse ( QRectF ( 3, 5, 18, 14 ) );
         break;

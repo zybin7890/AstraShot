@@ -19,7 +19,6 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QPainterPath>
 #include <QScreen>
 #include <QSettings>
 #include <QShortcut>
@@ -28,91 +27,22 @@
 #include <QWindow>
 #include <utility>
 
-namespace
-{
-class CaptureButton final : public QPushButton
-{
-public:
-    CaptureButton ()
-    {
-        setCursor ( Qt::PointingHandCursor );
-        setAccessibleName ( "开始截图 Ctrl+1" );
-        setFixedHeight ( 152 );
-        setSizePolicy ( QSizePolicy::Expanding, QSizePolicy::Fixed );
-    }
-    void paintEvent ( QPaintEvent* ) override
-    {
-        QPainter p ( this );
-        p.setRenderHint ( QPainter::Antialiasing );
-        QPainterPath r;
-        r.addRoundedRect ( rect (), 20, 20 );
-        p.setClipPath ( r );
-        QLinearGradient bg ( 0, 0, width (), height () );
-        bg.setColorAt ( 0, QColor ( underMouse () ? "#085c62" : "#104856" ) );
-        bg.setColorAt ( 1, QColor ( isDown () ? "#026355" : "#008e84" ) );
-        p.fillPath ( r, bg );
-        p.save ();
-        p.translate ( width () - 96, 80 );
-        p.rotate ( -14 );
-        p.setPen ( QPen ( QColor ( 199, 255, 237, 42 ), 1.3 ) );
-        for ( int i = 0; i < 12; ++i )
-            p.drawRoundedRect (
-                QRectF ( -59 - i * 9, -43 - i * 9, 118 + i * 18, 86 + i * 18 ),
-                18 + i * 4,
-                18 + i * 4
-            );
-        p.setBrush ( QColor ( 195, 255, 239, 34 ) );
-        p.setPen ( QPen ( QColor ( "#76f9d4" ), 2.5 ) );
-        p.drawRoundedRect ( QRectF ( -48, -32, 96, 64 ), 11, 11 );
-        p.setBrush ( Qt::white );
-        for ( int x : { -44, 44 } )
-            for ( int y : { -29, 29 } )
-                p.drawEllipse ( QPoint ( x, y ), 4, 4 );
-        p.setPen ( Qt::NoPen );
-        p.setBrush ( QColor ( "#f9ffd2" ) );
-        p.drawPolygon ( QPolygonF{ { 7, 5 }, { 20, 47 }, { 26, 32 }, { 40, 48 }, { 49, 40 }, { 33, 25 }, { 50, 21 } } );
-        p.restore ();
-        QFont f = font ();
-        f.setPixelSize ( 25 );
-        f.setBold ( true );
-        p.setFont ( f );
-        p.setPen ( Qt::white );
-        p.drawText ( 24, 55, "开始截图" );
-        f.setPixelSize ( 13 );
-        f.setBold ( false );
-        p.setFont ( f );
-        p.setPen ( QColor ( "#c5f4eb" ) );
-        p.drawText ( 25, 83, "框选区域，标注或提取文字" );
-        p.setPen ( Qt::NoPen );
-        p.setBrush ( QColor ( 255, 255, 255, 40 ) );
-        p.drawRoundedRect ( 24, 102, 75, 28, 8, 8 );
-        p.setPen ( Qt::white );
-        p.drawText ( QRect ( 24, 102, 75, 28 ), Qt::AlignCenter, "Ctrl + 1" );
-    }
-};
-} // namespace
 Studio::Studio ( bool withTray )
 {
     setWindowTitle ( "AstraShot" );
     setObjectName ( "home" );
     setAcceptDrops ( true );
-    resize ( 804, 600 );
+    resize ( 804, 536 );
     setMinimumSize ( 680, 460 );
     auto box = new QVBoxLayout ( this );
-    box->setContentsMargins ( 26, 20, 26, 20 );
+    box->setContentsMargins ( 22, 16, 22, 14 );
     box->setSpacing ( 14 );
     auto header = new QHBoxLayout;
     auto logo   = label ( "" );
-    logo->setPixmap ( glyph ( Logo ).pixmap ( 36, 36 ) );
+    logo->setPixmap ( glyph ( Logo ).pixmap ( QSize ( 29, 29 ), devicePixelRatioF () ) );
     header->addWidget ( logo );
     header->addWidget ( label ( "AstraShot", "title" ) );
     header->addStretch ();
-    header->addWidget ( label (
-        Capture::usesPortal ()           ? "Wayland · 系统授权"
-        : qApp->platformName () == "xcb" ? "X11 · 当前屏幕"
-                                         : "本地模式",
-        "badge"
-    ) );
     auto record = button (
         "录屏",
         Record,
@@ -125,7 +55,7 @@ Studio::Studio ( bool withTray )
     record->setToolTip ( "短录屏  Ctrl+G" );
     record->setIcon ( glyph ( Record, "#d94b4f" ) );
     record->setFixedHeight ( 34 );
-    record->setStyleSheet ( "padding:4px 11px;" );
+    record->setStyleSheet ( "padding:4px 11px;border-radius:7px;" );
     header->addWidget ( record );
     groupButton = button (
         "贴图分组",
@@ -137,7 +67,7 @@ Studio::Studio ( bool withTray )
         }
     );
     groupButton->setFixedHeight ( 34 );
-    groupButton->setStyleSheet ( "padding:4px 10px;" );
+    groupButton->setStyleSheet ( "padding:4px 10px;border-radius:7px;" );
     header->addWidget ( groupButton );
     updateGroup ();
     auto delay = actionButton (
@@ -159,38 +89,51 @@ Studio::Studio ( bool withTray )
     ) );
     box->addLayout ( header );
     auto quick = new QHBoxLayout;
-    quick->setSpacing ( 14 );
-    auto mainButton = new CaptureButton;
-    connect (
-        mainButton,
-        &QPushButton::clicked,
-        this,
+    quick->setSpacing ( 6 );
+    auto add = [ quick ] ( Icon icon, QString name, QString key, auto fn, bool primary = false )
+    {
+        auto b = button ( name, icon, primary ? "primary" : "quickAction", fn );
+        b->setAccessibleName ( name );
+        b->setToolTip ( name + "  " + key );
+        b->setFixedHeight ( 44 );
+        b->setSizePolicy ( QSizePolicy::Expanding, QSizePolicy::Fixed );
+        b->setStyleSheet (
+            "QPushButton{padding:0 0 0 12px; text-align:left; border-radius:7px; font-weight:500;}"
+            "QPushButton:focus{border:2px solid #228f9b; padding-left:11px;}"
+        );
+        auto binding = label ( key );
+        binding->setParent ( b );
+        binding->setAttribute ( Qt::WA_TransparentForMouseEvents );
+        binding->setStyleSheet ( primary ? "color:#e8fffc;font-size:12px;" : "color:#637583;font-size:12px;" );
+        auto layout = new QHBoxLayout ( b );
+        layout->setContentsMargins ( 0, 0, 12, 0 );
+        layout->addStretch ();
+        layout->addWidget ( binding );
+        quick->addWidget ( b, 1 );
+    };
+    add (
+        Focus,
+        "截图",
+        "Ctrl+1",
         [ this ]
         {
             startCapture ();
-        }
+        },
+        true
     );
-    quick->addWidget ( mainButton, 5 );
-    auto shortcuts = new QVBoxLayout;
-    shortcuts->setSpacing ( 7 );
-    auto add = [ & ] ( QString caption, Icon shape, auto fn )
-    {
-        auto b = button ( caption, shape, "", fn );
-        b->setFixedHeight ( 46 );
-        b->setStyleSheet ( "text-align:left;padding-left:17px;border-radius:13px;font-weight:600;" );
-        shortcuts->addWidget ( b );
-    };
     add (
-        "  剪贴板贴图      Ctrl + 2",
         Pin,
+        "贴图",
+        "Ctrl+2",
         [ this ]
         {
             clipboardPin ();
         }
     );
     add (
-        "  打开图片          Ctrl + O",
         Open,
+        "打开图片",
+        "Ctrl+O",
         [ this ]
         {
             const auto paths = selectImages ( this, false );
@@ -199,14 +142,14 @@ Studio::Studio ( bool withTray )
         }
     );
     add (
-        "  拼接长图          Ctrl + L",
         Join,
+        "拼接长图",
+        "Ctrl+L",
         [ this ]
         {
             startLong ();
         }
     );
-    quick->addLayout ( shortcuts, 3 );
     box->addLayout ( quick );
     auto heading = new QHBoxLayout;
     heading->addWidget ( label ( "最近截图", "section" ) );
@@ -222,6 +165,7 @@ Studio::Studio ( bool withTray )
                  == QMessageBox::Yes )
             {
                 trimHistory ( 0 );
+                recentCrops.clear ();
                 refresh ();
             }
         }
@@ -231,16 +175,26 @@ Studio::Studio ( bool withTray )
     auto scroll = new QScrollArea;
     scroll->setWidgetResizable ( true );
     list = new QWidget;
-    list->setObjectName ( "home" );
+    list->setObjectName ( "historyList" );
+    list->setStyleSheet (
+        "#historyList{background:#fff;border:1px solid #dfe5e9;border-radius:9px;}"
+        "QFrame#historyRow{background:transparent;border:none;border-bottom:1px solid #e9edef;}"
+        "QFrame#historyRow:hover{background:#f3f8fa;}"
+        "QPushButton#icon:focus{border:1px solid #128c92;}"
+    );
     items = new QVBoxLayout ( list );
-    items->setSpacing ( 8 );
-    items->setContentsMargins ( 0, 0, 4, 0 );
+    items->setSpacing ( 0 );
+    items->setContentsMargins ( 3, 3, 3, 3 );
     scroll->setWidget ( list );
     box->addWidget ( scroll, 1 );
     auto foot = new QHBoxLayout;
-    foot->addWidget ( label ( "可拖入图片编辑    ·    截图时按 C 取色，按 Ctrl+T 贴图", "hint" ) );
+    foot->addWidget ( label ( "拖入图片即可标注", "hint" ) );
     foot->addStretch ();
-    foot->addWidget ( label ( "AstraShot  " + QCoreApplication::applicationVersion (), "hint" ) );
+    const QString platform = Capture::usesPortal () ? "Wayland" : qApp->platformName () == "xcb" ? "X11" : "";
+    if ( !platform.isEmpty () )
+        foot->addWidget ( label ( platform, "hint" ) );
+    if ( !QCoreApplication::applicationVersion ().isEmpty () )
+        foot->addWidget ( label ( QCoreApplication::applicationVersion (), "hint" ) );
     box->addLayout ( foot );
     new QShortcut (
         QKeySequence ( "Ctrl+G" ),
@@ -685,7 +639,7 @@ void Studio::editor ( QImage image, bool selectAll, bool copyOnSelect )
         return;
     const bool restore = isVisible ();
     hide ();
-    auto c          = new Canvas ( image, selectAll );
+    auto c          = new Canvas ( image, selectAll, selectAll ? QList<CropRecord> () : recentCrops );
     active          = c;
     c->copyOnSelect = copyOnSelect;
     connect (
@@ -727,7 +681,18 @@ void Studio::editor ( QImage image, bool selectAll, bool copyOnSelect )
                 return;
             }
             if ( output ( c, action, result ) )
+            {
+                const int limit = qBound ( 0, QSettings ().value ( "history", 20 ).toInt (), 100 );
+                if ( !selectAll && limit > 0 )
+                {
+                    const auto crop = c->cropRecord ();
+                    recentCrops.removeAll ( crop );
+                    recentCrops.prepend ( crop );
+                    if ( recentCrops.size () > limit )
+                        recentCrops.removeLast ();
+                }
                 c->close ();
+            }
         }
     );
     connect (
@@ -1174,7 +1139,7 @@ void Studio::refresh ()
     if ( files.isEmpty () )
     {
         auto card = new QFrame;
-        card->setObjectName ( "card" );
+        card->setObjectName ( "emptyHistory" );
         auto inner = new QVBoxLayout ( card );
         inner->addStretch ();
         auto art = label ( "" );
@@ -1197,20 +1162,21 @@ void Studio::refresh ()
     for ( const auto& file : files )
     {
         auto card = new QFrame;
-        card->setObjectName ( "card" );
+        card->setObjectName ( "historyRow" );
         auto row = new QHBoxLayout ( card );
-        row->setContentsMargins ( 10, 9, 14, 9 );
+        row->setContentsMargins ( 10, 8, 10, 8 );
         row->setSpacing ( 12 );
         QImageReader reader ( file );
         auto         size = reader.size ();
         reader.setScaledSize ( size.scaled ( 176, 106, Qt::KeepAspectRatio ) );
         auto thumb = new QPushButton;
         thumb->setIcon ( QPixmap::fromImage ( reader.read () ) );
-        thumb->setIconSize ( QSize ( 88, 53 ) );
-        thumb->setFixedSize ( 98, 59 );
+        thumb->setIconSize ( QSize ( 80, 48 ) );
+        thumb->setFixedSize ( 88, 52 );
         thumb->setCursor ( Qt::PointingHandCursor );
         thumb->setToolTip ( "打开标注" );
-        thumb->setStyleSheet ( "border:none;background:#eaf0f3;border-radius:8px;padding:2px;" );
+        thumb->setAccessibleName ( "打开标注" );
+        thumb->setStyleSheet ( "border:none;background:#eaf0f3;border-radius:5px;padding:2px;" );
         connect (
             thumb,
             &QPushButton::clicked,
@@ -1279,6 +1245,8 @@ void Studio::refresh ()
                 refresh ();
             }
         ) );
+        for ( auto* b : card->findChildren<QPushButton*> () )
+            b->setFocusPolicy ( Qt::StrongFocus );
         items->addWidget ( card );
     }
     items->addStretch ();
@@ -1420,6 +1388,8 @@ void Studio::settings ()
                 return;
             prefs.setValue ( "delay", delay->value () );
             prefs.setValue ( "history", n );
+            if ( recentCrops.size () > n )
+                recentCrops.resize ( n );
             prefs.setValue ( "opacity", opacity->value () );
             prefs.setValue ( "folder", folder->text () );
             prefs.setValue ( "language", lang->currentData () );

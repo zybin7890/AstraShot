@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <QApplication>
+#include <QColorSpace>
 #include <QDateTime>
 #include <QDir>
 #include <QImageReader>
@@ -187,7 +188,23 @@ QRectF Mark::bounds () const
     return QRectF ( start, end ).normalized ();
 }
 
-void Mark::draw ( QPainter& p, const QImage& source ) const
+// Erase, rather than merely hiding, excluded pixels in the exported bitmap.
+// Draw outside the entire path so internal holes are transparent as well.
+static void eraseOutside ( QImage& pixels, const QRect& area, const QPainterPath& crop )
+{
+    if ( crop.isEmpty () || pixels.isNull () )
+        return;
+    QPainterPath outside;
+    outside.addRect ( QRectF ( area ).adjusted ( -1, -1, 1, 1 ) );
+    outside.addPath ( crop );
+    QPainter p ( &pixels );
+    p.setRenderHint ( QPainter::Antialiasing );
+    p.translate ( -area.topLeft () );
+    p.setCompositionMode ( QPainter::CompositionMode_DestinationOut );
+    p.fillPath ( outside, Qt::white );
+}
+
+void Mark::draw ( QPainter& p, const QImage& source, const QPainterPath& crop ) const
 {
     p.save ();
     p.setRenderHint ( QPainter::Antialiasing );
@@ -282,6 +299,12 @@ void Mark::draw ( QPainter& p, const QImage& source ) const
         const int strength = qBound ( 1, qRound ( mosaicSize > 0 ? mosaicSize : 6 + weight * 3 ), 160 );
         p.setClipPath ( mask, Qt::IntersectClip );
         auto pixels = source.copy ( area );
+        if ( !crop.isEmpty () )
+        {
+            // Excluded colours must not bleed back in through an averaging filter.
+            pixels = pixels.convertToFormat ( QImage::Format_ARGB32_Premultiplied );
+            eraseOutside ( pixels, area, crop );
+        }
         if ( tool == Tool::Blur )
             pixels = softened ( pixels, strength );
         else
@@ -311,17 +334,28 @@ void Mark::draw ( QPainter& p, const QImage& source ) const
     p.restore ();
 }
 
-QImage renderArea ( const QImage& image, QRect rect, const QList<Mark>& marks )
+QImage renderArea ( const QImage& image, QRect rect, const QList<Mark>& marks, const QPainterPath& crop )
 {
     rect = rect.intersected ( image.rect () );
     if ( rect.isEmpty () )
         return {};
-    auto     out = image.copy ( rect ).convertToFormat ( QImage::Format_ARGB32_Premultiplied );
+    // Copy only the visible pixels and colour information. QImage::copy also
+    // carries the source file's text tags, which describe the uncropped file.
+    QImage out ( rect.size (), QImage::Format_ARGB32_Premultiplied );
+    if ( out.isNull () )
+        return {};
+    out.setColorSpace ( image.colorSpace () );
+    out.setDotsPerMeterX ( image.dotsPerMeterX () );
+    out.setDotsPerMeterY ( image.dotsPerMeterY () );
     QPainter painter ( &out );
+    painter.setCompositionMode ( QPainter::CompositionMode_Source );
+    painter.drawImage ( out.rect (), image, rect );
+    painter.setCompositionMode ( QPainter::CompositionMode_SourceOver );
     painter.translate ( -rect.topLeft () );
     for ( const auto& m : marks )
-        m.draw ( painter, image );
+        m.draw ( painter, image, crop );
     painter.end ();
+    eraseOutside ( out, rect, crop );
     return out;
 }
 
@@ -466,9 +500,25 @@ bool writePicture ( const QImage& image, const QString& file, QString& error )
     }
     auto         suffix = QFileInfo ( file ).suffix ().toLower ().toLatin1 ();
     QImageWriter writer ( &out, suffix );
+    QImage       encoded = image;
     if ( suffix == "jpg" || suffix == "jpeg" )
+    {
         writer.setQuality ( PixProfile::values ().value ( "Save.SaveQuality" ).toInt ( 95 ) );
-    if ( !writer.write ( image ) )
+        if ( image.hasAlphaChannel () )
+        {
+            encoded = QImage ( image.size (), QImage::Format_RGB32 );
+            if ( encoded.isNull () )
+            {
+                error = "没有足够的内存生成 JPEG。";
+                return false;
+            }
+            encoded.setColorSpace ( image.colorSpace () );
+            encoded.fill ( Qt::white );
+            QPainter matte ( &encoded );
+            matte.drawImage ( encoded.rect (), image );
+        }
+    }
+    if ( !writer.write ( encoded ) )
     {
         error = writer.errorString ();
         return false;

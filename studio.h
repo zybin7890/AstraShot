@@ -31,6 +31,7 @@ private:
     GlobalKeys*          globalKeys = nullptr;
     QSystemTrayIcon*     tray       = nullptr;
     QPointer<Canvas>     active;
+    QList<CropRecord>    recentCrops;
     QPointer<LongWindow> longWindow;
     QPointer<Recorder>   recorder;
     QPointer<QDialog>    pasteWindow;

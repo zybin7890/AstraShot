@@ -1,6 +1,7 @@
 #pragma once
 #include <QImage>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPolygonF>
 
 enum class Tool
@@ -35,10 +36,10 @@ struct Mark
     QRectF     bounds () const;
     QTransform rotation () const;
     bool       hit ( QPointF point, qreal tolerance ) const;
-    void       draw ( QPainter& p, const QImage& source ) const;
+    void       draw ( QPainter& p, const QImage& source, const QPainterPath& crop = {} ) const;
     void       translate ( QPointF d );
 };
-QImage renderArea ( const QImage& image, QRect rect, const QList<Mark>& marks );
+QImage renderArea ( const QImage& image, QRect rect, const QList<Mark>& marks, const QPainterPath& crop = {} );
 // Positions are along the scroll axis. A band owns its source by implicit
 // sharing, so a preview never needs a second, flattened copy of the image.
 struct StitchAxis

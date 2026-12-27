@@ -1184,6 +1184,27 @@ private slots:
         Studio studio ( false );
         studio.show ();
         view ( studio, "home" );
+        QVERIFY ( !glyph ( Logo ).pixmap ( 24 ).isNull () );
+        studio.resize ( studio.minimumSize () );
+        view ( studio, "home-narrow" );
+        for ( const auto& caption : { "截图", "贴图", "打开图片", "拼接长图" } )
+        {
+            QPushButton* command = nullptr;
+            for ( auto candidate : studio.findChildren<QPushButton*> () )
+                if ( candidate->text () == caption )
+                {
+                    command = candidate;
+                    break;
+                }
+            QVERIFY ( command && command->isVisible () );
+            const auto keys = command->findChild<QLabel*> ();
+            QVERIFY ( keys );
+            const int textEdge =
+                12 + command->iconSize ().width () + 6 + command->fontMetrics ().horizontalAdvance ( caption );
+            QVERIFY2 ( textEdge + 4 <= keys->x (), caption );
+            command->setFocus ();
+            QCOMPARE ( studio.focusWidget (), static_cast<QWidget*> ( command ) );
+        }
         auto copy = findButton ( studio, "复制" );
         QVERIFY ( copy );
         copy->click ();

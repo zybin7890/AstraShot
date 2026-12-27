@@ -1,0 +1,6 @@
+/build*/
+/dist/
+/previews/
+*.pixpin.json
+*.user
+*.bak

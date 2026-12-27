@@ -23,7 +23,6 @@
 namespace
 {
 constexpr int Left = 1, Right = 2, Top = 4, Bottom = 8;
-const QColor  accent ( "#10dbbb" );
 constexpr int TurnHandle = 8;
 bool          freehand ( Tool tool )
 {
@@ -102,7 +101,7 @@ int clamp ( int n, int a, int b )
 }
 } // namespace
 
-Canvas::Canvas ( QImage frame, bool selectAll )
+Canvas::Canvas ( QImage frame, bool selectAll, const QList<CropRecord>& recent )
     : image ( std::move ( frame ) )
 {
     image.setDevicePixelRatio ( 1 );
@@ -112,30 +111,13 @@ Canvas::Canvas ( QImage frame, bool selectAll )
     setMouseTracking ( true );
     setFocusPolicy ( Qt::StrongFocus );
     setCursor ( Qt::CrossCursor );
+    for ( const auto& saved : recent )
+        if ( saved.sourceSize == image.size () && image.rect ().contains ( saved.rect ) )
+            recentCrops.append ( saved );
     if ( selectAll )
         selection = image.rect ();
     else
-    {
-        // Work exclusively on an implicitly shared snapshot. Destroying the
-        // editor disconnects its watcher; no worker ever calls a widget.
-        auto ready = new QFutureWatcher<SnapIndex> ( this );
-        connect (
-            ready,
-            &QFutureWatcher<SnapIndex>::finished,
-            this,
-            [ this, ready ]
-            {
-                regions = ready->result ();
-                ready->deleteLater ();
-                if ( pointerHere && selection.isEmpty () && drag == Idle )
-                {
-                    hoverAt ( cursorLocal, bypassHeld );
-                    update ();
-                }
-            }
-        );
-        ready->setFuture ( QtConcurrent::run ( &SnapIndex::build, image ) );
-    }
+        ensureRegions ();
     const auto& profile = PixProfile::values ();
     borderWidth         = profile.value ( "Appearance.Screenshot.SelectionBorderWidth" ).toInt ( 2 );
     magnification       = profile.value ( "Screenshot.MagnifierPower" ).toInt ( 10 );
@@ -170,7 +152,34 @@ Canvas::Canvas ( QImage frame, bool selectAll )
     presets[ Tool::Blur ].weight       = 24;
     lensEnabled                        = QSettings ().value ( "lens", true ).toBool ();
     actions ();
+    buildSelectionTools ();
     setTool ( Tool::Select );
+}
+
+void Canvas::ensureRegions ()
+{
+    if ( snapRequested || !canSnap () )
+        return;
+    snapRequested = true;
+    // Work exclusively on an implicitly shared snapshot. Destroying the
+    // editor disconnects its watcher; no worker ever calls a widget.
+    auto ready = new QFutureWatcher<SnapIndex> ( this );
+    connect (
+        ready,
+        &QFutureWatcher<SnapIndex>::finished,
+        this,
+        [ this, ready ]
+        {
+            regions = ready->result ();
+            ready->deleteLater ();
+            if ( pointerHere && selection.isEmpty () && drag == Idle )
+            {
+                hoverAt ( cursorLocal, bypassHeld );
+                update ();
+            }
+        }
+    );
+    ready->setFuture ( QtConcurrent::run ( &SnapIndex::build, image ) );
 }
 
 void Canvas::clearHover ()
@@ -184,7 +193,7 @@ void Canvas::hoverAt ( QPointF pos, bool bypass )
 {
     cursorLocal = pos;
     pointerHere = viewRect ( image.rect () ).contains ( pos );
-    if ( !pointerHere || bypass || !selection.isEmpty () || drag != Idle || tool != Tool::Select )
+    if ( !pointerHere || bypass || !canSnap () || !selection.isEmpty () || drag != Idle || tool != Tool::Select )
     {
         clearHover ();
         return;
@@ -221,10 +230,18 @@ bool Canvas::event ( QEvent* e )
         lens = lensEnabled && pointerHere;
         update ();
     }
-    if ( e->type () == QEvent::KeyPress && selection.isEmpty () && drag == Idle && !input )
+    if ( e->type () == QEvent::KeyPress && drag == Idle && !input )
     {
         auto k = static_cast<QKeyEvent*> ( e );
-        if ( k->key () == Qt::Key_Tab && !k->modifiers () )
+        if ( ( k->key () == Qt::Key_Tab || k->key () == Qt::Key_Backtab )
+             && k->modifiers ().testFlag ( Qt::ControlModifier ) )
+        {
+            const bool reverse = k->key () == Qt::Key_Backtab || k->modifiers ().testFlag ( Qt::ShiftModifier );
+            if ( !k->isAutoRepeat () )
+                chooseMode ( Mode ( ( int ( mode ) + ( reverse ? 3 : 1 ) ) % 4 ) );
+            return true;
+        }
+        if ( selection.isEmpty () && canSnap () && k->key () == Qt::Key_Tab && !k->modifiers () )
         {
             if ( !k->isAutoRepeat () )
             {
@@ -272,22 +289,22 @@ void Canvas::actions ()
                        undo ( true );
                    }
                )
-            << actionButton (
-                   Record,
-                   "短录屏  G",
-                   [ this ]
-                   {
-                       emit requested ( Output::Record );
-                   }
-               )
-            << actionButton (
-                   Join,
-                   "长截图  L",
-                   [ this ]
-                   {
-                       emit requested ( Output::Long );
-                   }
-               )
+            << ( recordButton = actionButton (
+                     Record,
+                     "短录屏  G",
+                     [ this ]
+                     {
+                         emit requested ( Output::Record );
+                     }
+                 ) )
+            << ( scrollButton = actionButton (
+                     Join,
+                     "长截图  L",
+                     [ this ]
+                     {
+                         emit requested ( Output::Long );
+                     }
+                 ) )
             << actionButton (
                    Scan,
                    "文字识别  E\n公式识别  Shift+E",
@@ -739,6 +756,7 @@ void Canvas::positionTools ()
     bool visible = showTools && !input && !r.isEmpty () && drag == Idle;
     bar->setVisible ( visible );
     options->setVisible ( visible && ( current >= 0 || ( tool != Tool::Select && tool != Tool::Spotlight ) ) );
+    positionSelectionTools ();
     if ( !visible )
         return;
     if ( !options->isHidden () )
@@ -747,15 +765,18 @@ void Canvas::positionTools ()
     buttons[ tips.size () + 1 ]->setEnabled ( !redoList.empty () );
     auto order = buttons;
     order.move ( int ( Tool::Blur ), int ( Tool::Mosaic ) + 1 );
-    const int  count   = int ( order.size () );
-    const bool single  = width () >= count * 37 + 60;
-    int        columns = single ? count : qBound ( 1, ( width () - 32 ) / 37, 11 );
+    if ( cutout.isEmpty () )
+        order.insert ( 1, cornerButton );
+    const int  toolCount = int ( tips.size () ) + int ( cutout.isEmpty () );
+    const int  count     = int ( order.size () );
+    const bool single    = width () >= count * 37 + 60;
+    int        columns   = single ? count : qBound ( 1, ( width () - 32 ) / 37, 11 );
     int        gap = 0, section = 0;
     for ( auto divider : dividers )
         divider->hide ();
     for ( int i = 0; i < count; ++i )
     {
-        if ( single && ( i == int ( tips.size () ) || i == int ( tips.size () ) + 2 || i == count - 2 ) )
+        if ( single && ( i == toolCount || i == toolCount + 2 || i == count - 2 ) )
         {
             auto divider = dividers[ section++ ];
             divider->move ( 10 + i * 37 + gap, 14 );
@@ -765,7 +786,10 @@ void Canvas::positionTools ()
         order[ i ]->move ( 7 + i % columns * 37 + gap, 7 + i / columns * 37 );
     }
     bar->resize ( 11 + 37 * columns + gap, 11 + 37 * ( ( count + columns - 1 ) / columns ) );
-    const int total = bar->height () + ( options->isHidden () ? 0 : options->height () + 6 );
+    const int total = bar->height ()
+                    + ( !cornerBar->isHidden () ? cornerBar->height () + 7
+                        : options->isHidden ()  ? 0
+                                                : options->height () + 7 );
     int       x     = clamp ( qRound ( r.right () ) - bar->width (), 10, width () - bar->width () - 10 );
     int       y     = qRound ( r.bottom () ) + 13;
     if ( y + total > height () - 10 )
@@ -778,6 +802,7 @@ void Canvas::positionTools ()
             y = 10;
     }
     bar->move ( x, qMax ( 8, y ) );
+    cornerBar->move ( clamp ( x, 8, width () - cornerBar->width () - 8 ), bar->geometry ().bottom () + 7 );
     options->move (
         clamp ( x + bar->width () - options->width (), 8, width () - options->width () - 8 ),
         bar->geometry ().bottom () + 7
@@ -1020,25 +1045,60 @@ void Canvas::paintEvent ( QPaintEvent* )
     p.scale ( scale, scale );
     p.setRenderHint ( QPainter::SmoothPixmapTransform, scale < 1 );
     p.drawImage ( QPoint (), image );
-    p.setClipRect ( selection );
+    auto mask = selectedPath ();
+    if ( !mask.isEmpty () )
+        p.setClipPath ( mask );
+    else
+        p.setClipRect ( selection );
     for ( int i = 0; i < marks.size (); ++i )
         if ( i != editing )
-            marks.at ( i ).draw ( p, image );
+            marks.at ( i ).draw ( p, image, mask );
     if ( drag == Draw )
-        preview.draw ( p, image );
+        preview.draw ( p, image, mask );
     p.restore ();
-    const bool   hovering = selection.isEmpty () && !region.isEmpty ();
-    auto         box      = viewRect ( hovering ? region : selection );
-    QPainterPath shade;
-    shade.addRect ( rect () );
-    if ( hovering || !selection.isEmpty () )
-        shade.addRect ( box );
-    p.fillPath ( shade, QColor ( 7, 19, 32, 124 ) );
+    const bool hovering = selection.isEmpty () && !region.isEmpty ();
+    auto       box      = viewRect ( hovering ? region : selection );
+    const bool drafting = selection.isEmpty () && mode != Mode::Rect;
+    if ( drafting )
+        drawSelectionDraft ( p );
+    else
+    {
+        QPainterPath shade;
+        shade.addRect ( rect () );
+        if ( !mask.isEmpty () )
+        {
+            QTransform t;
+            t.translate ( origin.x (), origin.y () );
+            t.scale ( scale, scale );
+            mask = t.map ( mask );
+            shade.addPath ( mask );
+        }
+        else if ( hovering || !selection.isEmpty () )
+            shade.addRect ( box );
+        p.fillPath ( shade, QColor ( 7, 19, 32, 124 ) );
+    }
     if ( !selection.isEmpty () )
     {
         p.setBrush ( Qt::NoBrush );
-        p.setPen ( QPen ( accent, borderWidth ) );
-        p.drawRect ( box );
+        auto outline = [ & ] ( QColor color, qreal width )
+        {
+            p.setPen ( QPen ( color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
+            if ( mask.isEmpty () )
+                p.drawRect ( box );
+            else
+                p.drawPath ( mask );
+        };
+        outline ( QColor ( 255, 255, 255, 214 ), borderWidth + 1.5 );
+        outline ( accent, borderWidth );
+        if ( !mask.isEmpty () )
+        {
+            if ( !cutout.isEmpty () )
+            {
+                p.setPen ( QPen ( QColor ( 204, 249, 242, 135 ), 1, Qt::DashLine ) );
+                p.drawRect ( box );
+                p.setPen ( QPen ( accent, 1.5 ) );
+            }
+        }
         p.setBrush ( Qt::white );
         for ( int i = 0; i < 3; ++i )
             for ( int j = 0; j < 3; ++j )
@@ -1046,9 +1106,11 @@ void Canvas::paintEvent ( QPaintEvent* )
                     p.drawEllipse ( box.topLeft () + QPointF ( i * box.width () / 2, j * box.height () / 2 ), 4., 4. );
         if ( current >= 0 && !input )
             drawHandles ( p, marks.at ( current ) );
-        auto      text = QString ( "%1 × %2 px" ).arg ( selection.width () ).arg ( selection.height () );
-        const int w    = p.fontMetrics ().horizontalAdvance ( text ) + 24;
-        auto      tag  = QRect (
+        auto text = QString ( "%1 × %2 px" ).arg ( selection.width () ).arg ( selection.height () );
+        if ( recentIndex >= 0 )
+            text += QString ( "    ·    %1 / %2" ).arg ( recentIndex + 1 ).arg ( recentCrops.size () );
+        const int w   = p.fontMetrics ().horizontalAdvance ( text ) + 24;
+        auto      tag = QRect (
             clamp ( qRound ( box.x () ), 8, width () - w - 8 ),
             clamp ( qRound ( box.y () ) - 38, 8, height () - 40 ),
             w,
@@ -1060,12 +1122,12 @@ void Canvas::paintEvent ( QPaintEvent* )
         p.setPen ( Qt::white );
         p.drawText ( tag, Qt::AlignCenter, text );
     }
-    else
+    else if ( showTools )
     {
         QRect tag;
-        if ( hovering )
+        if ( hovering && !drafting )
         {
-            p.setPen ( QPen ( QColor ( 3, 46, 50, 160 ), 3 ) );
+            p.setPen ( QPen ( QColor ( 255, 255, 255, 220 ), 3 ) );
             p.drawRect ( box );
             p.setPen ( QPen ( accent, 1.6 ) );
             p.drawRect ( box );
@@ -1092,15 +1154,25 @@ void Canvas::paintEvent ( QPaintEvent* )
             p.setPen ( Qt::white );
             p.drawText ( tag, Qt::AlignCenter, text );
         }
-        QString   tip = hovering
-                          ? ( outerOnly ? "外框优先   ·   Tab 内层   ·   单击选取   ·   Shift 跳过"
-                                        : "单击选取   ·   拖动框选   ·   滚轮切层   ·   Tab 外框   ·   Shift 跳过" )
-                          : "拖动框选     ·     Ctrl+A 全选     ·     C 复制颜色     ·     Esc 退出";
-        const int w   = qMin ( width () - 12, p.fontMetrics ().horizontalAdvance ( tip ) + 44 );
-        const int y   = pointerHere && cursorLocal.y () < 90 ? height () - 65 : 22;
+        QString tip = hovering
+                        ? ( outerOnly ? "外框优先   ·   Tab 内层   ·   单击选取   ·   Shift 跳过"
+                                      : "单击选取   ·   拖动框选   ·   滚轮切层   ·   Tab 外框   ·   Shift 跳过" )
+                        : "拖动框选     ·     Ctrl+A 全选     ·     C 复制颜色     ·     Esc 退出";
+        if ( mode == Mode::Lasso )
+            tip = "按住左键圈选   ·   松开闭合   ·   Ctrl+Tab 切换模式";
+        else if ( mode == Mode::Polygon )
+            tip = "单击加点   ·   右键撤回   ·   双击或 Enter 闭合";
+        else if ( mode == Mode::Multiple )
+            tip = "单击或框选添加   ·   Alt 减选   ·   Ctrl+Z 撤销   ·   Enter 完成";
+        else if ( !recentCrops.isEmpty () )
+            tip = "R 上一选区   ·   Shift+R 下一选区   ·   Ctrl+Tab 切换模式";
+        else if ( !hovering )
+            tip = "拖动框选   ·   Ctrl+Tab 切换模式   ·   C 取色   ·   Esc 退出";
+        const int w = qMin ( width () - 12, p.fontMetrics ().horizontalAdvance ( tip ) + 44 );
+        const int y = pointerHere && cursorLocal.y () > height () - 90 ? 72 : height () - 65;
         QRect     hint ( ( width () - w ) / 2, y, w, 40 );
         if ( hint.intersects ( tag ) )
-            hint.moveTop ( y == 22 ? height () - 65 : 22 );
+            hint.moveTop ( y == 72 ? height () - 65 : 72 );
         p.setPen ( Qt::NoPen );
         p.setBrush ( QColor ( 13, 35, 48, 237 ) );
         p.drawRoundedRect ( hint, 20, 20 );
@@ -1242,9 +1314,17 @@ void Canvas::mousePressEvent ( QMouseEvent* e )
     {
         if ( tool != Tool::Select || current >= 0 )
             setTool ( Tool::Select );
+        else if ( !vertices.isEmpty () )
+        {
+            vertices.removeLast ();
+            positionTools ();
+            update ();
+        }
+        else if ( !pieces.isEmpty () )
+            stepPiece ( false );
         else if ( !selection.isEmpty () )
         {
-            selection = {};
+            chooseMode ( mode );
             hoverAt ( e->position (), e->modifiers ().testFlag ( Qt::ShiftModifier ) );
             positionTools ();
             update ();
@@ -1266,6 +1346,9 @@ void Canvas::mousePressEvent ( QMouseEvent* e )
         return;
     original = selection;
     anchor = point = toPixel ( e->position () );
+    recentIndex    = -1;
+    if ( pickPoint ( e ) )
+        return;
     if ( selection.isEmpty () )
     {
         hoverAt ( e->position (), bypassHeld || e->modifiers ().testFlag ( Qt::ShiftModifier ) );
@@ -1295,6 +1378,8 @@ void Canvas::mousePressEvent ( QMouseEvent* e )
         drag = Adjust;
     else if ( !viewRect ( selection ).contains ( e->position () ) )
     {
+        if ( !cutout.isEmpty () )
+            return;
         drag      = Create;
         selection = QRect ( anchor, anchor );
         tool      = Tool::Select;
@@ -1342,11 +1427,11 @@ void Canvas::mouseMoveEvent ( QMouseEvent* e )
 {
     if ( input )
         return;
-    const QRect oldLens    = lens ? lensRect () : QRect ();
-    const bool  wasNearTop = pointerHere && cursorLocal.y () < 90;
-    const auto  oldDepth   = levels.size ();
-    point                  = toPixel ( e->position () );
-    auto delta             = point - anchor;
+    const QRect oldLens       = lens ? lensRect () : QRect ();
+    const bool  wasNearBottom = pointerHere && cursorLocal.y () > height () - 90;
+    const auto  oldDepth      = levels.size ();
+    point                     = toPixel ( e->position () );
+    auto delta                = point - anchor;
     if ( drag == Pending && ( !delta.isNull () || e->modifiers ().testFlag ( Qt::ShiftModifier ) ) )
     {
         clearHover ();
@@ -1357,6 +1442,17 @@ void Canvas::mouseMoveEvent ( QMouseEvent* e )
         && lensEnabled;
     switch ( drag )
     {
+    case Trace:
+        if ( const auto vertex = cropVertex ( e->position () ); vertices.isEmpty () || vertices.constLast () != vertex )
+            vertices << vertex;
+        break;
+    case Compose:
+        if ( !delta.isNull () )
+            region = QRect (
+                QPoint ( qMin ( point.x (), anchor.x () ), qMin ( point.y (), anchor.y () ) ),
+                QPoint ( qMax ( point.x (), anchor.x () ), qMax ( point.y (), anchor.y () ) )
+            );
+        break;
     case Pending:
         lens = false;
         break;
@@ -1452,8 +1548,8 @@ void Canvas::mouseMoveEvent ( QMouseEvent* e )
             preview.path << QPointF ( point );
         break;
     }
-    if ( drag != Idle || region != oldRegion || levels.size () != oldDepth
-         || ( selection.isEmpty () && wasNearTop != ( pointerHere && cursorLocal.y () < 90 ) ) )
+    if ( drag != Idle || region != oldRegion || levels.size () != oldDepth || !vertices.isEmpty ()
+         || ( selection.isEmpty () && wasNearBottom != ( pointerHere && cursorLocal.y () > height () - 90 ) ) )
     {
         update ();
     }
@@ -1475,6 +1571,16 @@ void Canvas::mouseReleaseEvent ( QMouseEvent* e )
     auto old = drag;
     drag     = Idle;
     lens     = false;
+    if ( old == Trace )
+        return finishDraft ();
+    if ( old == Compose )
+    {
+        addPiece ( region );
+        clearHover ();
+        positionTools ();
+        update ();
+        return;
+    }
     if ( old == Pending )
     {
         selection = region;
@@ -1515,6 +1621,18 @@ void Canvas::mouseDoubleClickEvent ( QMouseEvent* e )
 {
     if ( e->button () != Qt::LeftButton )
         return;
+    if ( selection.isEmpty () && mode != Mode::Rect )
+    {
+        if ( mode == Mode::Polygon )
+        {
+            auto vertex = cropVertex ( e->position () );
+            if ( vertices.isEmpty () || vertices.constLast () != vertex )
+                vertices << QPointF ( vertex );
+        }
+        if ( mode != Mode::Lasso )
+            finishDraft ();
+        return;
+    }
     const int index = markAt ( e->position () );
     if ( index >= 0 && marks.at ( index ).tool == Tool::Text )
     {
@@ -1601,6 +1719,15 @@ void Canvas::keyPressEvent ( QKeyEvent* e )
 {
     auto key  = e->key ();
     bool ctrl = e->modifiers () & Qt::ControlModifier, shift = e->modifiers () & Qt::ShiftModifier;
+    if ( key == Qt::Key_Escape && ( drag == Trace || drag == Compose || !vertices.isEmpty () || !pieces.isEmpty () ) )
+    {
+        drag = Idle;
+        clearHover ();
+        discardDraft ();
+        positionTools ();
+        update ();
+        return;
+    }
     if ( key == Qt::Key_Escape && ( drag == TurnMark || drag == ResizeMark || drag == Relocate ) )
     {
         marks[ current ] = preview;
@@ -1623,13 +1750,42 @@ void Canvas::keyPressEvent ( QKeyEvent* e )
     }
     if ( drag != Idle )
         return;
+    if ( key == Qt::Key_R && !ctrl && !e->modifiers ().testFlag ( Qt::AltModifier ) && vertices.isEmpty ()
+         && pieces.isEmpty () )
+        return recallCrop ( shift );
+    if ( selection.isEmpty () && key == Qt::Key_Space )
+    {
+        showTools = !showTools;
+        positionTools ();
+        update ();
+        return;
+    }
+    if ( selection.isEmpty () && mode != Mode::Rect )
+    {
+        if ( key == Qt::Key_Backspace || e->matches ( QKeySequence::Undo ) )
+        {
+            if ( mode == Mode::Multiple )
+                return stepPiece ( false );
+            if ( !vertices.isEmpty () )
+                vertices.removeLast ();
+            positionTools ();
+            update ();
+            return;
+        }
+        if ( mode == Mode::Multiple && ( e->matches ( QKeySequence::Redo ) || ( ctrl && key == Qt::Key_Y ) ) )
+            return stepPiece ( true );
+        if ( key == Qt::Key_Return || key == Qt::Key_Enter )
+            return finishDraft ();
+    }
     if ( e->matches ( QKeySequence::Undo ) )
         return undo ( false );
     if ( e->matches ( QKeySequence::Redo ) || ( ctrl && key == Qt::Key_Y ) )
         return undo ( true );
     if ( ctrl && key == Qt::Key_A )
     {
+        chooseMode ( Mode::Rect );
         clearHover ();
+        lens      = false;
         selection = image.rect ();
         positionTools ();
         update ();
@@ -1690,9 +1846,9 @@ void Canvas::keyPressEvent ( QKeyEvent* e )
         return setTool ( Tool::Select );
     if ( key == Qt::Key_O )
         return setTool ( Tool::Oval );
-    if ( key == Qt::Key_G )
+    if ( key == Qt::Key_G && !shaped () )
         return emit requested ( Output::Record );
-    if ( key == Qt::Key_L )
+    if ( key == Qt::Key_L && !shaped () )
         return emit requested ( Output::Long );
     if ( key == Qt::Key_E )
         return emit requested ( shift ? Output::Formula : Output::OCR );

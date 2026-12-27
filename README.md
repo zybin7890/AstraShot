@@ -2,9 +2,11 @@
 
 面向 Debian 13 x86-64、KDE Plasma 的 Qt 6 Widgets 截图与标注工具。提供独立入口和系统托盘。程序使用 C++26，工程的 C 语言标准设为 C23，无 Rust 或 WebView 依赖。
 
+[下载最新安装包](https://github.com/zybin7890/AstraShot/releases/latest)
+
 ## 在 KDE Plasma 安装
 
-Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.7.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_1.8.0_amd64.deb`。应用菜单中打开「AstraShot」。使用 Wayland 时，在系统对话框选择要共享的画面。录制前可以检查首帧和选区，结束共享时会释放画面。原始截图和短片均在本机处理。
 
 ## 从源码构建
 
@@ -39,6 +41,23 @@ Linux 上已有实例时通过会话 D-Bus 转发命令。窗口内快捷键只�
 
 ### 截图与标注
 
+按 Ctrl+Tab 切换截图模式，Ctrl+Shift+Tab 反向切换。也可以点顶部的模式按钮。空格隐藏或显示工具栏。
+
+| 模式 | 怎么选 |
+| --- | --- |
+| 矩形 | 单击预选边框或直接拖动。在标注栏点圆角按钮，拖动滑块或输入原图像素值。半径设为 0 可恢复直角。 |
+| 自由 | 按住左键沿轮廓画一圈，松开闭合。 |
+| 多边形 | 逐点单击，点回起点、双击或按 Enter 闭合。右键或退格删去最后一个点。 |
+| 多区域 | 逐个点选或框选。按住 Alt 或点「减选」可挖空。Ctrl+Z 撤销，Ctrl+Y 重做，按 Enter 完成。 |
+
+![选取两个区域，间隙会在 PNG 中透明](docs/regions.png)
+
+多边形和多区域模式先按 Enter 完成选区，再按一次复制。选择托盘菜单中的「截图并复制」时，闭合即复制。用 PNG 保存透明边角和空隙。JPEG 中的透明部分会铺成白色。长截图和短录屏使用直角矩形选区。
+
+![指定截图圆角半径](docs/corners.png)
+
+完成一次复制、保存或贴图后，在下一次同尺寸的截图上按 R 复用选区，继续按 R 或 Shift+R 正反切换。程序只复用形状和坐标，画面像素来自当前截图。选区记录只保留在本次运行期间，受本地历史条数限制。清空或停用历史会同时清除选区记录。打开本地图片时不套用截图选区。
+
 Wayland 使用 [XDG Screenshot Portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Screenshot.html)，按桌面环境的提示授权后直接进入框选。若需先挑选窗口或屏幕，请在偏好设置中勾选“截图前显示系统的屏幕和窗口选择器”。两种模式均由系统决定是否允许截取。部分 KDE 版本会把自定义选项窗口一起截入全屏图，遇到这种情况请关闭此选项。X11 使用 QScreen 获取指针所在屏幕。多屏图像按比例放入单个编辑窗口，输出保留原始像素。Ctrl+A 可使用完整返回图像。
 
 - 在截图上悬停，绿色边框预览可选范围，标签显示原图像素尺寸和层级。单击选取，双击复制。按住 Shift 临时跳过预选，直接拖动始终可以自由框选。右键取消选区后可重新选择。
@@ -65,7 +84,7 @@ Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，�
 - 可立即开始或倒计时 1、2、3、5、10 秒。共享整个屏幕时，控制窗口也可能出现在视频内，可在倒计时期间最小化或移出选区。
 - 在录屏窗口按空格暂停或继续。暂停时保持共享连接，暂停时长不计入成片。窗口内 Ctrl+Enter 或托盘「停止录制」可正常结束。Esc 或「取消」丢弃当前段，包括尚未另存的编码结果。
 - 停止后点击「保存文件」，可以选择位置并打开文件。保存对话框取消或写入失败时仍能重新选择位置。编码期间使用临时目录，退出录屏窗口后清理。系统主动结束共享时，尽可能保留已经编码的片段。
-- Debian 13 使用系统 GStreamer 的 app、video 库及 [PipeWire 插件](https://packages.debian.org/trixie/gstreamer1.0-pipewire)，通过独立 [FFmpeg 命令](https://packages.debian.org/trixie/ffmpeg)编码。没有音频输入。Windows 开发构建仅用于合成帧验收。
+- Debian 13 使用系统 GStreamer 的 app、video 库及 [PipeWire 插件](https://packages.debian.org/trixie/gstreamer1.0-pipewire)，通过独立 [FFmpeg 命令](https://packages.debian.org/trixie/ffmpeg)编码。音频通过 PulseAudio 接口采集。暂停后恢复时会重新查找原设备。设备不可用时可保留已录片段。Windows 开发构建仅用于合成帧验收。
 
 ### 贴图和文字识别
 
@@ -99,7 +118,7 @@ Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，�
 
 ### 把公式复制到笔记
 
-安装可选组件 `sudo apt install ./astrashot-formula_1.7.0_amd64.deb` 后，框选单行公式，在选区或贴图按 Shift+E。也可在「文字识别」窗口点「公式」。识别时滚轮放大原图，拖动检查上下标。校对后选「源码」「行内」或「独立行」，按 Ctrl+Enter 复制 LaTeX。关闭窗口会取消识别。
+下载[兼容的独立公式组件](https://github.com/zybin7890/AstraShot/releases/download/v1.7.0/astrashot-formula_1.7.0_amd64.deb)，执行 `sudo apt install ./astrashot-formula_1.7.0_amd64.deb`。安装后框选单行公式，在选区或贴图按 Shift+E。也可在「文字识别」窗口点「公式」。识别时滚轮放大原图，拖动检查上下标。校对后选「源码」「行内」或「独立行」，按 Ctrl+Enter 复制 LaTeX。关闭窗口会取消识别。
 
 模型只在识别时载入。小字号、相似字母、复杂排版及低对比度图像可能产生错误。未安装组件时仍可手动输入。模型来源、校验值与构建方式见 [公式组件](formula/README.md)。
 

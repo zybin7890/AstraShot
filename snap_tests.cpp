@@ -8,6 +8,7 @@
 #include <QLinearGradient>
 #include <QPaintEvent>
 #include <QSettings>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -99,6 +100,262 @@ class Snaps final : public QObject
 {
     Q_OBJECT
 private slots:
+    void recallGeometry ()
+    {
+        const auto im = board ();
+        Canvas     first ( im, true );
+        first.resize ( im.size () );
+        first.show ();
+        qApp->processEvents ();
+        QTest::keyClick ( &first, Qt::Key_Tab, Qt::ControlModifier );
+        QTest::keyClick ( &first, Qt::Key_Tab, Qt::ControlModifier );
+        for ( auto p : QList<QPoint>{ { 160, 115 }, { 850, 115 }, { 160, 515 } } )
+            QTest::mouseClick ( &first, Qt::LeftButton, {}, p );
+        QTest::keyClick ( &first, Qt::Key_Return );
+        auto cut = first.cropRecord ();
+        QCOMPARE ( cut.rect, QRect ( 160, 115, 690, 400 ) );
+        QVERIFY ( !cut.contour.isEmpty () );
+        const CropRecord rounded{ im.size (), QRect ( 180, 140, 630, 355 ), {}, 45 };
+        auto             wrong = rounded;
+        wrong.sourceSize /= 2;
+        auto fresh = im;
+        fresh.fill ( QColor ( "#f2ad3d" ) );
+        Canvas second ( fresh, false, { cut, wrong, rounded } );
+        second.resize ( im.size () );
+        second.show ();
+        qApp->processEvents ();
+        QTest::keyClick ( &second, Qt::Key_R );
+        QCOMPARE ( second.area (), cut.rect );
+        QCOMPARE ( second.result ().pixel ( 56, 40 ), fresh.pixel ( 216, 155 ) );
+        QCOMPARE ( second.result ().pixel ( 640, 315 ), 0u );
+        QTest::keyClick ( &second, Qt::Key_R );
+        QCOMPARE ( second.area (), rounded.rect );
+        QCOMPARE ( second.cropRecord ().radius, 45 );
+        QCOMPARE ( second.result ().pixel ( 0, 0 ), 0u );
+        QTest::keyClick ( &second, Qt::Key_R, Qt::ShiftModifier );
+        QCOMPARE ( second.area (), cut.rect );
+        QCOMPARE ( second.cropRecord ().radius, 0 );
+        QCOMPARE ( second.result ().pixel ( 640, 315 ), 0u );
+    }
+    void roundedRegion ()
+    {
+        auto im = board ();
+        im.setText ( "Description", "full source description" );
+        Canvas c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        mouse ( c, { 99, 73 }, QEvent::MouseButtonPress );
+        mouse ( c, { 876, 572 }, QEvent::MouseButtonRelease );
+        QPushButton* round = nullptr;
+        for ( auto b : c.findChildren<QPushButton*> () )
+            if ( b->accessibleName () == "截图圆角" )
+                round = b;
+        QVERIFY ( round && round->isVisible () );
+        QTest::mouseClick ( round, Qt::LeftButton );
+        auto radius = c.findChild<QSpinBox*> ( "cropRadius" );
+        QVERIFY ( radius && radius->isVisible () );
+        radius->setValue ( 32 );
+        capture ( c, "rounded" );
+        const auto out = c.result ();
+        QCOMPARE ( out.size (), c.area ().size () );
+        QCOMPARE ( out.pixel ( 0, 0 ), 0u );
+        QCOMPARE ( out.pixel ( out.width () - 1, 0 ), 0u );
+        QCOMPARE ( out.pixel ( 30, 100 ), im.pixel ( 129, 173 ) );
+        QVERIFY ( out.text ( "Description" ).isEmpty () );
+        QTemporaryDir tmp;
+        QString       error;
+        auto          jpg = tmp.filePath ( "rounded.jpg" );
+        QVERIFY2 ( writePicture ( out, jpg, error ), qPrintable ( error ) );
+        const QImage flat ( jpg );
+        QVERIFY ( flat.pixelColor ( 0, 0 ).red () > 235 );
+        QTest::mouseClick ( round, Qt::LeftButton );
+        QVERIFY ( !radius->isVisible () );
+        QCOMPARE ( c.result (), out );
+        QTest::keyClick ( &c, Qt::Key_A, Qt::ControlModifier );
+        QCOMPARE ( c.result (), im );
+    }
+    void outsidePixelsNeverEnterEffect ()
+    {
+        QImage a ( 170, 100, QImage::Format_RGB32 );
+        a.fill ( Qt::white );
+        QImage   b = a;
+        QRect    hole ( 50, 25, 70, 50 );
+        QPainter p ( &b );
+        p.fillRect ( hole, QColor ( "#0000ff" ) );
+        p.end ();
+        QPainterPath path;
+        path.addRect ( QRectF ( a.rect () ) );
+        path.addRect ( QRectF ( hole ) );
+        for ( auto tool : { Tool::Blur, Tool::Mosaic } )
+        {
+            Mark mark;
+            mark.tool       = tool;
+            mark.start      = { 32, 19 };
+            mark.end        = { 139, 83 };
+            mark.mosaicSize = 18;
+            const auto out  = renderArea ( a, a.rect (), { mark }, path );
+            QCOMPARE ( out, renderArea ( b, b.rect (), { mark }, path ) );
+            QCOMPARE ( out.pixel ( 79, 53 ), 0u );
+        }
+    }
+    void multiPreview ()
+    {
+        auto   im = board ();
+        Canvas c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        auto multi = c.findChild<QPushButton*> ( "cropMode3" );
+        QVERIFY ( multi && multi->isVisible () );
+        QTest::mouseClick ( multi, Qt::LeftButton );
+        mouse ( c, { 427, 278 } );
+        QTRY_COMPARE ( c.preselection (), panelBox );
+        QTest::mouseClick ( &c, Qt::LeftButton, {}, { 427, 278 } );
+        mouse ( c, { 120, 177 }, QEvent::MouseButtonPress );
+        mouse ( c, { 288, 406 }, QEvent::MouseButtonRelease );
+        QEvent leave ( QEvent::Leave );
+        qApp->sendEvent ( &c, &leave );
+        capture ( c, "two-regions" );
+        auto done = c.findChild<QPushButton*> ( "finishCrop" );
+        QVERIFY ( done && done->isEnabled () && done->isVisible () );
+        QTest::mouseClick ( done, Qt::LeftButton );
+        QCOMPARE ( c.result ().pixel ( 185, 34 ), 0u );
+        QCOMPARE ( c.result ().pixel ( 257, 120 ), im.pixel ( 377, 297 ) );
+        capture ( c, "two-ready" );
+    }
+    void polygonSelection ()
+    {
+        const auto im = board ();
+        Canvas     c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        QSignalSpy spy ( &c, &Canvas::requested );
+        QTest::keyClick ( &c, Qt::Key_Tab, Qt::ControlModifier );
+        QTest::keyClick ( &c, Qt::Key_Tab, Qt::ControlModifier );
+        for ( const auto pos : QList<QPoint>{ { 160, 115 }, { 850, 115 }, { 940, 510 } } )
+            QTest::mouseClick ( &c, Qt::LeftButton, {}, pos );
+        QTest::keyClick ( &c, Qt::Key_Backspace );
+        QTest::mouseClick ( &c, Qt::LeftButton, {}, { 160, 515 } );
+        QVERIFY ( c.result ().isNull () );
+        QTest::keyClick ( &c, Qt::Key_Return );
+        QCOMPARE ( spy.size (), 0 );
+        QCOMPARE ( c.area (), QRect ( 160, 115, 690, 400 ) );
+        auto out = c.result ();
+        QCOMPARE ( out.pixel ( 75, 40 ), im.pixel ( 235, 155 ) );
+        QCOMPARE ( out.pixel ( 630, 330 ), 0u );
+        QTest::keyClick ( &c, Qt::Key_Right );
+        QCOMPARE ( c.area ().x (), 161 );
+        QCOMPARE ( c.result ().pixel ( 75, 40 ), im.pixel ( 236, 155 ) );
+        QCOMPARE ( c.result ().pixel ( 630, 330 ), 0u );
+        QTest::keyClick ( &c, Qt::Key_Right, Qt::ControlModifier );
+        QCOMPARE ( c.area ().width (), 691 );
+        QCOMPARE ( c.result ().pixel ( 630, 330 ), 0u );
+        QTest::keyClick ( &c, Qt::Key_G );
+        QTest::keyClick ( &c, Qt::Key_L );
+        QCOMPARE ( spy.size (), 0 );
+        QTest::keyClick ( &c, Qt::Key_T, Qt::ControlModifier );
+        QCOMPARE ( spy.takeFirst ().first ().value<Output> (), Output::Pin );
+        QTest::keyClick ( &c, Qt::Key_A, Qt::ControlModifier );
+        QCOMPARE ( c.result (), im );
+    }
+    void freehandAtHalfScale ()
+    {
+        const auto im = board ();
+        Canvas     c ( im );
+        c.resize ( im.size () / 2 );
+        c.copyOnSelect = true;
+        c.show ();
+        qApp->processEvents ();
+        QSignalSpy spy ( &c, &Canvas::requested );
+        QTest::keyClick ( &c, Qt::Key_Tab, Qt::ControlModifier );
+        mouse ( c, { 80, 80 }, QEvent::MouseButtonPress );
+        mouse ( c, { 230, 90 }, QEvent::MouseMove, {}, true );
+        mouse ( c, { 260, 190 }, QEvent::MouseMove, {}, true );
+        mouse ( c, { 100, 250 }, QEvent::MouseMove, {}, true );
+        mouse ( c, { 80, 80 }, QEvent::MouseButtonRelease );
+        QCOMPARE ( spy.count (), 1 );
+        QCOMPARE ( spy.takeFirst ().first ().value<Output> (), Output::Copy );
+        QCOMPARE ( c.area (), QRect ( 160, 160, 360, 340 ) );
+        QCOMPARE ( c.result ().pixel ( 145, 150 ), im.pixel ( 305, 310 ) );
+        QCOMPARE ( c.result ().pixel ( 334, 303 ), 0u );
+        QTest::mouseClick ( &c, Qt::RightButton, {}, { 100, 100 } );
+        QVERIFY ( c.result ().isNull () );
+        mouse ( c, { 80, 80 }, QEvent::MouseButtonPress );
+        mouse ( c, { 200, 220 }, QEvent::MouseButtonRelease );
+        QCOMPARE ( spy.size (), 0 );
+        QVERIFY ( c.result ().isNull () );
+    }
+    void lassoEdges ()
+    {
+        auto   im = board ();
+        Canvas c ( im );
+        c.resize ( im.size () / 2 );
+        c.show ();
+        qApp->processEvents ();
+        QTest::keyClick ( &c, Qt::Key_Tab, Qt::ControlModifier );
+        const int x = c.width () - 1;
+        const int y = c.height () - 1;
+        mouse ( c, QPoint ( 0, 0 ), QEvent::MouseButtonPress );
+        mouse ( c, QPoint ( x, 0 ), QEvent::MouseMove, {}, true );
+        mouse ( c, QPoint ( x, y ), QEvent::MouseMove, {}, true );
+        mouse ( c, QPoint ( 0, y ), QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), im.rect () );
+        QCOMPARE ( c.result (), im );
+        QTest::mouseClick ( &c, Qt::RightButton, {}, { 100, 100 } );
+        mouse ( c, { 35, 45 }, QEvent::MouseButtonPress );
+        mouse ( c, { 50, 200 }, QEvent::MouseMove, {}, true );
+        QTest::keyClick ( &c, Qt::Key_Escape );
+        mouse ( c, { 260, 170 }, QEvent::MouseButtonRelease );
+        QVERIFY ( c.result ().isNull () );
+        QVERIFY ( c.isVisible () );
+    }
+    void multiRegion ()
+    {
+        const auto im = board ();
+        Canvas     c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        QTest::keyClick ( &c, Qt::Key_Backtab, Qt::ControlModifier | Qt::ShiftModifier );
+        mouse ( c, { 427, 278 } );
+        QTRY_COMPARE ( c.preselection (), panelBox );
+        QTest::mouseClick ( &c, Qt::LeftButton, {}, { 427, 278 } );
+        auto drag = [ &c ] ( QPoint a, QPoint b, Qt::KeyboardModifiers keys = {} )
+        {
+            mouse ( c, a, QEvent::MouseButtonPress, keys );
+            mouse ( c, b, QEvent::MouseMove, keys, true );
+            mouse ( c, b, QEvent::MouseButtonRelease, keys );
+        };
+        drag ( { 289, 223 }, { 120, 177 } );
+        drag ( { 380, 218 }, { 530, 265 }, Qt::AltModifier );
+        QTest::keyClick ( &c, Qt::Key_Z, Qt::ControlModifier );
+        QTest::keyClick ( &c, Qt::Key_Y, Qt::ControlModifier );
+        mouse ( c, { 707, 417 } );
+        capture ( c, "multi-select" );
+        QTest::keyClick ( &c, Qt::Key_Return );
+        QCOMPARE ( c.area (), QRect ( 120, 177, 705, 313 ) );
+        auto out = c.result ();
+        QCOMPARE ( out.pixel ( 35, 22 ), im.pixel ( 155, 199 ) );
+        QCOMPARE ( out.pixel ( 270, 70 ), 0u );
+        QCOMPARE ( out.pixel ( 194, 24 ), 0u );
+        QCOMPARE ( out.pixel ( 248, 107 ), im.pixel ( 368, 284 ) );
+        QCOMPARE ( out.pixel ( 704, 312 ), im.pixel ( 824, 489 ) );
+        c.setTool ( Tool::Line );
+        drag ( { 160, 202 }, { 620, 202 } );
+        out = c.result ();
+        QCOMPARE ( out.pixel ( 190, 25 ), 0u );
+        QVERIFY ( out.pixel ( 85, 25 ) != im.pixel ( 205, 202 ) );
+        QTemporaryDir dir;
+        QString       err;
+        const auto    file = dir.filePath ( "多区域.png" );
+        QVERIFY2 ( writePicture ( out, file, err ), qPrintable ( err ) );
+        const QImage saved ( file );
+        QCOMPARE ( saved.pixel ( 194, 24 ), 0u );
+        QCOMPARE ( saved.pixel ( 270, 70 ), 0u );
+        capture ( c, "multi-result" );
+    }
     void nested ()
     {
         const auto index = SnapIndex::build ( board () );
