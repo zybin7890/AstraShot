@@ -17,6 +17,8 @@ public:
     static std::unique_ptr<PipeReader> open ( int fd, uint node, quint64 serial, QString& error );
 };
 
+QRect logicalCaptureRect ( const QRect& pixels, QSize full, QSize size, qreal dpi );
+
 // A fresh instance owns exactly one consent flow and its stream.
 class ScreenStream final
     : public QObject
@@ -28,6 +30,11 @@ public:
     ~ScreenStream () override;
     void   begin ( bool includePointer = true );
     QImage next ( QString& error );
+    QImage nextRegion ( const QRect& pixels, QSize full, QString& error );
+    QScreen* capturedScreen () const
+    {
+        return screen.data ();
+    }
     void   stop ();
 signals:
     void ready ( QImage first );

@@ -8,6 +8,7 @@
 #include <QRegion>
 #include <QWidget>
 class QSpinBox;
+class SelectionQr;
 class QSlider;
 class QComboBox;
 
@@ -84,6 +85,7 @@ private:
         Create,
         Move,
         Adjust,
+        Slide,
         Pan,
         Relocate,
         ResizeMark,
@@ -155,6 +157,7 @@ private:
     Mark                preview;
     QList<QList<Mark>>  undoList{ {} }, redoList;
     QWidget *           bar, *options;
+    SelectionQr*        qr = nullptr;
     QList<QPushButton*> buttons, colors;
     QList<QWidget*>     dividers;
     QWidget *           palette, *textTools, *shapeTools, *objectTools, *sizeTools;

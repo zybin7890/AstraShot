@@ -87,6 +87,21 @@ GlobalKeys::GlobalKeys ( QObject* parent )
     : QObject ( parent )
 {
     qApp->installNativeEventFilter ( this );
+    retry.setInterval ( 3000 );
+    connect (
+        &retry,
+        &QTimer::timeout,
+        this,
+        [ this ]
+        {
+            const auto issue = tryPending ();
+            if ( issue != note )
+            {
+                note = issue;
+                emit changed ();
+            }
+        }
+    );
 }
 GlobalKeys::~GlobalKeys ()
 {
@@ -112,6 +127,9 @@ bool GlobalKeys::nativeEventFilter ( const QByteArray& type, void* message, qint
 }
 void GlobalKeys::release ()
 {
+    retry.stop ();
+    pending.clear ();
+    errors.clear ();
     for ( auto it = active.cbegin (); it != active.cend (); ++it )
         UnregisterHotKey ( nullptr, idBase + it.key () );
     active.clear ();
@@ -119,7 +137,6 @@ void GlobalKeys::release ()
 QString GlobalKeys::registerKeys ( const QMap<QString, QString>& shortcuts )
 {
     QMap<int, QString> requested;
-    QStringList        errors;
     for ( const auto& a : actions )
     {
         const auto text = shortcuts.value ( a.id );
@@ -138,16 +155,34 @@ QString GlobalKeys::registerKeys ( const QMap<QString, QString>& shortcuts )
     }
     for ( auto it = requested.cbegin (); it != requested.cend (); ++it )
     {
-        if ( it.value ().isEmpty () )
-            continue;
+        if ( !it.value ().isEmpty () )
+            pending.insert ( it.key (), Binding{ it.value (), shortcuts.value ( it.value () ) } );
+    }
+    return tryPending ();
+}
+QString GlobalKeys::tryPending ()
+{
+    // An occupied combination can become available without a settings change.
+    // Leave successful registrations in place and never retry invalid bindings.
+    QStringList occupied;
+    for ( auto it = pending.begin (); it != pending.end (); )
+    {
         const auto key = it.key ();
         if ( RegisterHotKey ( nullptr, idBase + key, MOD_NOREPEAT | ( key >> 8 ), key & 0xff ) )
-            active.insert ( key, it.value () );
+            active.insert ( key, it->id );
+        else if ( GetLastError () == ERROR_HOTKEY_ALREADY_REGISTERED )
+        {
+            occupied << it->text + " 已被占用";
+            ++it;
+            continue;
+        }
         else
-            errors << shortcuts.value ( it.value () )
-                          + ( GetLastError () == ERROR_HOTKEY_ALREADY_REGISTERED ? " 已被占用" : " 注册失败" );
+            errors << it->text + " 注册失败";
+        it = pending.erase ( it );
     }
-    return errors.join ( "，" );
+    if ( pending.isEmpty () )
+        retry.stop ();
+    return ( errors + occupied ).join ( "，" );
 }
 void GlobalKeys::restore ()
 {
@@ -156,6 +191,8 @@ void GlobalKeys::restore ()
     release ();
     const QSettings prefs;
     note = prefs.value ( "keys/enabled", false ).toBool () ? registerKeys ( configured ( prefs ) ) : QString ();
+    if ( !pending.isEmpty () )
+        retry.start ();
     emit changed ();
 }
 void GlobalKeys::settings ( QWidget* parent )
@@ -222,7 +259,9 @@ void GlobalKeys::settings ( QWidget* parent )
     status->setStyleSheet ( "color:#ad3b33;" );
     auto explain = [ & ] ( const QString& issue )
     {
-        const auto hint = issue.contains ( "已被占用" ) ? "。退出占用程序后点「保存」重试。" : "。请换一个组合键。";
+        const auto hint = issue.contains ( "已被占用" )
+                            ? "。释放后可点「保存」。关闭设置后，已保存的快捷键会自动重试。"
+                            : "。请换一个组合键。";
         status->setText ( issue.isEmpty () ? QString () : issue + hint );
         status->setVisible ( !issue.isEmpty () );
     };

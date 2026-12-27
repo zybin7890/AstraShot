@@ -187,6 +187,14 @@ QIcon glyph ( Icon icon, QColor c )
         p.drawPath ( arc );
         break;
     }
+    case QrScan:
+        for ( auto origin : { QPoint ( 3, 3 ), QPoint ( 14, 3 ), QPoint ( 3, 14 ) } )
+            p.drawRoundedRect ( QRect ( origin, QSize ( 7, 7 ) ), 1, 1 );
+        stroke ( { { 14, 17 }, { 14, 14 }, { 17, 14 } } );
+        stroke ( { { 17, 21 }, { 17, 18 }, { 21, 18 }, { 21, 14 } } );
+        p.drawPoint ( 21, 21 );
+        p.drawPoint ( 14, 21 );
+        break;
     case Scan:
         corners ();
         p.drawLine ( 7, 10, 17, 10 );

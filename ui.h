@@ -55,7 +55,8 @@ enum Icon
     FreeSelect,
     PolygonSelect,
     RegionsSelect,
-    RoundCorners
+    RoundCorners,
+    QrScan
 };
 QIcon        glyph ( Icon shape, QColor color = QColor ( "#263D4A" ) );
 QPushButton* button ( QString text, Icon shape, QString kind, std::function<void ()> onClick );

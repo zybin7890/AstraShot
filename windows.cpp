@@ -2,6 +2,7 @@
 
 #include "capture.h"
 #include "profile.h"
+#include "qrui.h"
 #include "scrollpage.h"
 #include "toolprocess.h"
 
@@ -408,13 +409,14 @@ void PinWindow::wheelEvent ( QWheelEvent* e )
 {
     if ( isLocked () )
         return;
-    auto ticks = e->angleDelta ().y () / 120.;
+    const double ticks = e->angleDelta ().y () / 120.;
     if ( e->modifiers () & ( Qt::ControlModifier | Qt::ShiftModifier ) )
         setAlpha ( alpha + ticks * .05 );
     else
     {
         const auto pixel = ( e->position () - imageRect ().topLeft () ) / zoomLevel ();
-        setZoom ( zoomLevel () * std::pow ( 1.10, ticks ) );
+        const auto step = e->modifiers ().testFlag ( Qt::AltModifier ) ? .01 : .10;
+        setZoom ( zoomLevel () + ticks * step );
         if ( thumbnail )
         {
             focus = pixel - ( e->position () - contentRect ().center () ) / detail;
@@ -596,6 +598,11 @@ void PinWindow::keyPressEvent ( QKeyEvent* e )
         if ( !e->isAutoRepeat () )
             emit action ( Output::Translate, image );
     }
+    else if ( e->modifiers () == Qt::ShiftModifier && e->key () == Qt::Key_D )
+    {
+        if ( !e->isAutoRepeat () )
+            inspectQr ( this, image );
+    }
     else if ( e->modifiers () == Qt::ShiftModifier && ( e->key () == Qt::Key_C || e->key () == Qt::Key_F ) )
     {
         if ( !e->isAutoRepeat () )
@@ -718,6 +725,7 @@ void PinWindow::menu ( QPoint pos )
             emit edit ( image );
         }
     );
+    popup.addAction ( glyph ( QrScan ), "识别二维码\tShift+D", [ this ] { inspectQr ( this, image ); } );
     popup.addAction (
         "文字识别    E",
         [ this ]

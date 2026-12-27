@@ -4,6 +4,7 @@
 #include <array>
 #include <cstring>
 #include <QHash>
+#include <utility>
 
 namespace
 {
@@ -12,10 +13,44 @@ using Rows = QList<Row>;
 
 // Sample separate strips so that an animated cursor or a scrollbar along the
 // edge cannot decide a match alone. Repeated lines are not used as anchors.
-Rows signatures ( const QImage& im, StitchAxis axis )
+struct Span
+{
+    int left, end;
+};
+
+// Ignore stationary side panels without cropping the pixels sent to export.
+// Estimate only the cross-axis extent of motion, using both ends of sampled
+// scan lines. The overlap itself is still checked on every moving row.
+Span movingSpan ( const QImage& a, const QImage& b, StitchAxis axis )
+{
+    const int n = axis.length ( a.size () ), width = axis.span ( a.size () );
+    const int lo = width / 64, hi = width - width / 24;
+    const auto* p = reinterpret_cast<const QRgb*> ( a.constBits () );
+    const auto* q = reinterpret_cast<const QRgb*> ( b.constBits () );
+    const auto sa = a.bytesPerLine () / 4, sb = b.bytesPerLine () / 4;
+    const auto stepA = axis.horizontal () ? sa : 1, stepB = axis.horizontal () ? sb : 1;
+    int left = hi, right = lo;
+    for ( int y = 0; y < n && ( left > lo || right < hi ); y += qMax ( 1, n / 43 ) )
+    {
+        auto u = p + y * ( axis.horizontal () ? 1 : sa );
+        auto v = q + y * ( axis.horizontal () ? 1 : sb );
+        int x = lo;
+        while ( x < left && u[ x * stepA ] == v[ x * stepB ] )
+            ++x;
+        left = x;
+        x = hi;
+        while ( x > right && u[ ( x - 1 ) * stepA ] == v[ ( x - 1 ) * stepB ] )
+            --x;
+        right = x;
+    }
+    if ( right - left < 24 )
+        return { lo, hi };
+    return { left, right };
+}
+Rows signatures ( const QImage& im, StitchAxis axis, Span active )
 {
     Rows            rows ( axis.length ( im.size () ) );
-    const int       wide = axis.span ( im.size () ), left = wide / 64, span = wide - left - wide / 24;
+    const int       left = active.left, span = active.end - active.left;
     const qsizetype stride = im.bytesPerLine () / 4;
     auto            base   = reinterpret_cast<const QRgb*> ( im.constBits () );
     qsizetype       xs[ 96 ];
@@ -39,7 +74,7 @@ bool stable ( const QImage& a, const QImage& b )
 {
     if ( a.cacheKey () == b.cacheKey () )
         return true;
-    if ( a.size () != b.size () || a.format () != b.format () )
+    if ( a.size () != b.size () )
         return false;
     // A stationary screen usually matches exactly. A small, local cursor
     // change is allowed, but a one-pixel shift on many rows must reset the gate.
@@ -66,7 +101,8 @@ struct Motion
 };
 Motion locate ( const QImage& before, const QImage& after, int from, StitchAxis axis )
 {
-    const auto a = signatures ( before, axis ), b = signatures ( after, axis );
+    const auto active = movingSpan ( before, after, axis );
+    const auto a = signatures ( before, axis, active ), b = signatures ( after, axis, active );
     const int  h   = axis.length ( before.size () );
     int        top = 0, end = h;
     while ( top < end && a[ top ] == b[ top ] )
@@ -123,6 +159,7 @@ Motion locate ( const QImage& before, const QImage& after, int from, StitchAxis 
         int         shift = qAbs ( d );
         const Rows &prior = d > 0 ? a : b, &next = d > 0 ? b : a;
         int         count = 0, miss = 0, first = -1, final = -1;
+        int         leading = 0, trailing = 0, exact = 0;
         for ( int y = top; y < end - shift; ++y )
         {
             const auto &p = prior[ y + shift ], &q = next[ y ];
@@ -131,15 +168,30 @@ Motion locate ( const QImage& before, const QImage& after, int from, StitchAxis 
             int errors = 0;
             for ( int k = 0; k < 4; ++k )
                 errors += p[ k ] != q[ k ];
-            miss += errors;
-            if ( errors < 2 )
+            if ( errors == 0 )
             {
                 if ( first < 0 )
                     first = y;
                 final = y;
+                ++exact;
+                trailing = 0;
+            }
+            else
+            {
+                if ( first < 0 )
+                    leading += errors;
+                else
+                    trailing += errors;
+                miss += errors;
             }
             ++count;
         }
+        // A clock or spinner in a fixed header can prevent the initial
+        // top/bottom comparison from finding the boundary. Only discount
+        // edge misses when a long, unbroken interior independently agrees.
+        if ( exact >= qMax ( 12, minimum / 2 ) && exact * 3 >= count * 2
+             && final - first >= minimum && votes[ h + d ] >= 12 )
+            miss -= leading + trailing;
         if ( count < 6 || first < 0 || final - first < qMax ( 8, minimum / 3 ) || miss > qMax ( 2, count / 10 ) )
             continue;
         // Keep the old frame up to a verified line in the moving body and
@@ -154,16 +206,19 @@ Motion locate ( const QImage& before, const QImage& after, int from, StitchAxis 
                     continue;
                 const auto &u = d > 0 ? before : after, &v = d > 0 ? after : before;
                 const int   span = axis.span ( before.size () ), margin = span / 24;
+                const int   begin = qMax ( margin, active.left ), finish = qMin ( span - margin, active.end );
+                if ( finish <= begin )
+                    continue;
                 if ( axis.horizontal () )
                 {
-                    int j = margin;
+                    int j = begin;
                     while (
-                        j < span - margin
+                        j < finish
                         && std::memcmp ( u.constScanLine ( j ) + 4 * ( y + shift ), v.constScanLine ( j ) + 4 * y, 4 )
                                == 0
                     )
                         ++j;
-                    if ( j == span - margin )
+                    if ( j == finish )
                     {
                         cut = y;
                         break;
@@ -171,9 +226,9 @@ Motion locate ( const QImage& before, const QImage& after, int from, StitchAxis 
                 }
                 else if (
                     std::memcmp (
-                        u.constScanLine ( y + shift ) + 4 * margin,
-                        v.constScanLine ( y ) + 4 * margin,
-                        size_t ( span - 2 * margin ) * 4
+                        u.constScanLine ( y + shift ) + 4 * begin,
+                        v.constScanLine ( y ) + 4 * begin,
+                        size_t ( finish - begin ) * 4
                     )
                     == 0
                 )
@@ -201,27 +256,43 @@ void ScrollJoin::clearPending ()
 ScrollJoin::Result ScrollJoin::observe ( const QImage& frame )
 {
     if ( frame.isNull () || axis.span ( frame.size () ) < 24 || axis.length ( frame.size () ) < 48
-         || ( !bands.isEmpty () && frame.size () != bands.last ().source.size () ) )
+         || ( !bands.isEmpty () && frame.size () != bands.last ().source.size () )
+         || ( !pending.isNull () && frame.size () != pending.size () ) )
         return Resized;
     if ( !axis.fits ( frame.size () ) )
         return Limit;
-    auto page = frame.convertToFormat ( QImage::Format_ARGB32_Premultiplied );
+    auto page = frame.format () == QImage::Format_RGB32 ? frame
+        : frame.convertToFormat ( QImage::Format_ARGB32_Premultiplied );
     if ( page.isNull () )
         return Limit;
     if ( page.devicePixelRatio () != 1 )
         page.setDevicePixelRatio ( 1 );
     if ( pending.isNull () || !stable ( pending, page ) )
     {
-        pending = page;
-        settled = false;
-        return Waiting;
+        auto previous = std::exchange ( pending, std::move ( page ) );
+        if ( previous.isNull () || std::exchange ( settled, false ) )
+            return Waiting;
+
+        // Do not require a pause between viewports. Keep one frame of lookahead
+        // so that the first viewport is known to belong to the scrolling page.
+        if ( bands.isEmpty () && locate ( previous, pending, 0, axis ).delta <= 0 )
+            return Waiting;
+        auto result = accept ( previous, Sample::Moving );
+        return result == Uncertain || result == Reverse ? Waiting : result;
     }
     if ( settled )
         return Duplicate;
     settled = true;
     return accept ( page );
 }
-ScrollJoin::Result ScrollJoin::accept ( QImage next )
+ScrollJoin::Result ScrollJoin::finishPending ()
+{
+    if ( pending.isNull () || settled || bands.isEmpty () )
+        return Waiting;
+    settled = true;
+    return accept ( pending, Sample::Last );
+}
+ScrollJoin::Result ScrollJoin::accept ( const QImage& next, Sample sample )
 {
     if ( bands.isEmpty () )
     {
@@ -234,8 +305,12 @@ ScrollJoin::Result ScrollJoin::accept ( QImage next )
     if ( stable ( last, next ) )
         return Duplicate;
     auto match = locate ( last, next, from, axis );
+    // Coalesce very small deltas until the next stop. Never crop on transient
+    // motion. A reverse position must still be confirmed by a second frame.
+    if ( sample == Sample::Moving && match.delta < axis.length ( next.size () ) / 5 )
+        return Waiting;
     if ( match.delta < 0 )
-        return autoCrop ? rewind ( next, -match.delta ) : Reverse;
+        return autoCrop && sample == Sample::Stable ? rewind ( next, -match.delta ) : Reverse;
     if ( !match.delta || match.cut + match.delta < from )
         return Uncertain;
     int total = extent + match.delta;

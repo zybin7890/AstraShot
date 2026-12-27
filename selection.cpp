@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "qrui.h"
 
 #include <QApplication>
 #include <QMouseEvent>
@@ -131,6 +132,7 @@ void Canvas::buildSelectionTools ()
         this,
         [ this, slider ] ( int px )
         {
+            qr->invalidate ();
             rounding = px;
             slider->setValue ( px );
             positionTools ();

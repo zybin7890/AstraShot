@@ -1,6 +1,7 @@
 #include "profile.h"
 #include "recorder.h"
 #include "scrolljoin.h"
+#include "screencast.h"
 #include "scrollpage.h"
 #include "studio.h"
 #include "video.h"
@@ -816,6 +817,154 @@ private slots:
         manual.append ( strip.copy ( 0, 0, 200, 24 ) );
         QCOMPARE ( manual.result (), strip );
     }
+
+    void pixelAlignedCapture ()
+    {
+        for ( double dpi : { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0 } )
+        {
+            const QSize size ( 1537, 865 ), full = size * dpi;
+            const QRect entire ( QPoint (), full );
+            for ( QRect crop : { QRect ( 13, 37, 333, 217 ), QRect ( 0, 0, 117, 205 ),
+                        QRect ( full.width () - 357, full.height () - 199, 357, 199 ) } )
+            {
+                auto read = logicalCaptureRect ( crop, full, size, dpi );
+                QVERIFY ( QRect ( QPoint (), size ).contains ( read ) );
+                QRect source ( read.topLeft () * dpi, read.size () * dpi );
+                QVERIFY ( source.contains ( crop ) );
+                QCOMPARE ( read.x () * dpi, double ( source.x () ) );
+                QCOMPARE ( read.y () * dpi, double ( source.y () ) );
+                QVERIFY ( source.width () - crop.width () < 8 * dpi );
+                QVERIFY ( source.height () - crop.height () < 8 * dpi );
+            }
+            QVERIFY ( logicalCaptureRect ( entire, full, size, dpi ).isEmpty () );
+            QVERIFY ( logicalCaptureRect ( { 8, 12, 37, 110 }, full + QSize ( 2, 0 ), size, dpi ).isEmpty () );
+        }
+    }
+
+    void liveScrollWithoutPauses ()
+    {
+        PageFixture doc;
+        ScrollJoin join;
+        QCOMPARE ( join.observe ( doc.page ( 0 ) ), ScrollJoin::Waiting );
+        QCOMPARE ( join.observe ( doc.page ( 166 ) ), ScrollJoin::First );
+        for ( int offset : { 301, 451, 680, 826, 1050, 1288 } )
+            QCOMPARE ( join.observe ( doc.page ( offset ) ), ScrollJoin::Appended );
+        QCOMPARE ( join.finishPending (), ScrollJoin::Appended );
+        QCOMPARE ( join.image (), doc.page ( 0, doc.View + 1288 ) );
+        QCOMPARE ( join.finishPending (), ScrollJoin::Waiting );
+        QVERIFY ( join.undo () );
+        QCOMPARE ( join.image (), doc.page ( 0, doc.View + 1050 ) );
+        auto resize = ScrollJoin ();
+        QCOMPARE ( resize.observe ( doc.page ( 0 ) ), ScrollJoin::Waiting );
+        QCOMPARE ( resize.observe ( doc.page ( 1, 153 ) ), ScrollJoin::Resized );
+
+        WideFixture wide;
+        ScrollJoin horizontal ( { Qt::Horizontal }, true );
+        QCOMPARE ( horizontal.observe ( wide.page ( 0 ) ), ScrollJoin::Waiting );
+        for ( int x : { 165, 330, 495, 660, 825 } )
+            horizontal.observe ( wide.page ( x ) );
+        QCOMPARE ( horizontal.finishPending (), ScrollJoin::Appended );
+        QCOMPARE ( horizontal.image (), wide.page ( 0, wide.View + 825 ) );
+        horizontal.observe ( wide.page ( 666 ) );
+        QCOMPARE ( horizontal.finishPending (), ScrollJoin::Reverse );
+        QCOMPARE ( horizontal.image (), wide.page ( 0, wide.View + 825 ) );
+    }
+
+    void continuousWindow ()
+    {
+        PageFixture doc;
+        QList<QImage> frames;
+        for ( int x : { 0, 0, 0, 129, 307, 456, 661, 832, 1010, 1215, 1370 } )
+            frames << doc.screen ( x );
+        int n = 0;
+        LongWindow panel ( {}, QRect ( 31, 24, 560, 470 ), { 640, 530 }, [ & ] () {
+            return frames.at ( qMin ( n++, int ( frames.size () ) - 1 ) );
+        } );
+        panel.setAttribute ( Qt::WA_DeleteOnClose, false );
+        panel.show ();
+        auto start = visibleAction ( panel, "滚动自动拼接" );
+        QVERIFY ( start );
+        start->click ();
+        auto minimize = panel.findChild<QCheckBox*> ( "scrollMinimize" );
+        QVERIFY ( minimize );
+        minimize->setChecked ( false );
+#ifdef Q_OS_WIN
+        auto wheel = panel.findChild<QCheckBox*> ( "scrollWheel" );
+        QVERIFY ( wheel && !wheel->isChecked () );
+#endif
+        auto begin = visibleAction ( panel, "开始拼接" );
+        QVERIFY ( begin );
+        QElapsedTimer clock;
+        clock.start ();
+        begin->click ();
+        QTRY_VERIFY_WITH_TIMEOUT ( n >= int ( frames.size () ), 3000 );
+        panel.finishScroll ();
+        qInfo () << "continuous scroll" << n - 1 << "samples," << clock.elapsed () << "ms";
+        QCOMPARE ( panel.result (), doc.page ( 0, doc.View + 1370 ) );
+        view ( panel, "continuous-scroll" );
+    }
+
+    void qrSelectionAndPin ()
+    {
+        // Independent QR matrices from Segno 1.6.6, byte mode with error correction M.
+        QImage sample ( 640, 340, QImage::Format_ARGB32_Premultiplied );
+        sample.fill ( Qt::white );
+        auto draw = [ & ] ( int side, int x, const char* encoded )
+        {
+            const auto bits = QByteArray::fromBase64 ( encoded );
+            QPainter painter ( &sample );
+            for ( int k = 0; k < side * side; ++k )
+                if ( uchar ( bits.at ( k / 8 ) ) & ( 0x80 >> ( k % 8 ) ) )
+                    painter.fillRect ( x + ( k % side ) * 7, 65 + ( k / side ) * 7, 7, 7, Qt::black );
+        };
+        draw ( 29, 57, "/omD/BXFkG6wart04eXbr7muwSzlB/qqr+ADswCfzHS4pSSts4F5KRiptJ+q2rDwp1X9ajNmrbAmVYciiUfndMW4ol7z4bQYz+t//wBBLGP6qWsQVWsTup6/xdVgCK6V+28EKUvf6dfoAA==" );
+        draw ( 25, 390, "/nk/wRaQbpCrt01l26BK7BepB/qq/gBjAJbG0DKTNJDsoJ0X0nWlwJInh1655lyBbE7DbPgAUsd/m6rQW1GLpX+V1Uty6JnbBH+k/rz5gA==" );
+        Canvas canvas ( sample, true );
+        canvas.resize ( 1080, 620 );
+        canvas.show ();
+        auto chip = canvas.findChild<QPushButton*> ( "qrResult" );
+        QVERIFY ( chip );
+        QTRY_VERIFY_WITH_TIMEOUT ( chip->isVisible (), 4500 );
+        QVERIFY ( chip->text ().contains ( "2" ) );
+        view ( canvas, "qr-selection" );
+        QTest::keyClick ( &canvas, Qt::Key_Q );
+        QVERIFY ( !chip->isVisible () );
+        QTest::keyClick ( &canvas, Qt::Key_Q );
+        QTRY_VERIFY ( chip->isVisible () );
+        QTest::mouseClick ( chip, Qt::LeftButton );
+        QTRY_VERIFY ( qApp->activeModalWidget () );
+        auto dialog = qApp->activeModalWidget ();
+        auto choice = dialog->findChild<QComboBox*> ();
+        auto text = dialog->findChild<QPlainTextEdit*> ();
+        QVERIFY ( choice && text && text->isReadOnly () );
+        QCOMPARE ( choice->count (), 2 );
+        QStringList decoded;
+        for ( int i = 0; i < 2; ++i )
+        {
+            choice->setCurrentIndex ( i );
+            auto value = text->toPlainText ();
+            decoded << value;
+            QCOMPARE ( visibleAction ( *dialog, "打开链接" ) != nullptr, value.startsWith ( "https://" ) );
+            auto copy = visibleAction ( *dialog, "复制内容" );
+            QVERIFY ( copy );
+            view ( *dialog, "qr-result-" + QString::number ( i ) );
+            copy->click ();
+            QCOMPARE ( qApp->clipboard ()->text (), value );
+        }
+        QVERIFY ( decoded.contains ( "识别测试 · AstraShot" ) );
+        QVERIFY ( decoded.contains ( "https://example.org/a?x=1&y=2" ) );
+        dialog->close ();
+        QTRY_VERIFY ( !qApp->activeModalWidget () );
+        canvas.hide ();
+        PinWindow pin ( sample );
+        pin.show ();
+        QTest::keyClick ( &pin, Qt::Key_D, Qt::ShiftModifier );
+        QTRY_VERIFY ( qApp->activeModalWidget () );
+        auto sheet = qApp->activeModalWidget ();
+        QTRY_COMPARE_WITH_TIMEOUT ( sheet->findChild<QComboBox*> ()->count (), 2, 4500 );
+        sheet->close ();
+    }
+
     void stableScrolling ()
     {
         PageFixture doc;
@@ -1156,7 +1305,9 @@ private slots:
         QCOMPARE ( pin.zoomLevel (), z );
         QTest::keyClick ( &pin, Qt::Key_L );
         wheel ( Qt::NoModifier );
-        QVERIFY ( pin.zoomLevel () < z );
+        QVERIFY ( qAbs ( pin.zoomLevel () - z + .10 ) < .00001 );
+        wheel ( Qt::AltModifier );
+        QVERIFY ( qAbs ( pin.zoomLevel () - z + .11 ) < .00001 );
         wheel ( Qt::ControlModifier );
         auto pix = pin.grab ().toImage ();
         QVERIFY ( pix.pixelColor ( pix.rect ().center () ).alpha () < 255 );

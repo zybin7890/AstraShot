@@ -24,6 +24,7 @@ public:
     {
     }
     Result observe ( const QImage& frame );
+    Result finishPending ();
     void   clearPending ();
     bool   undo ();
     bool   canUndo () const
@@ -64,6 +65,7 @@ public:
     }
 
 private:
+    enum class Sample { Stable, Moving, Last };
     struct Undo
     {
         StitchBand previous;
@@ -76,6 +78,6 @@ private:
     QImage            pending;
     int               extent  = 0;
     bool              settled = false;
-    Result            accept ( QImage next );
+    Result            accept ( const QImage& next, Sample sample = Sample::Stable );
     Result            rewind ( const QImage& next, int distance );
 };

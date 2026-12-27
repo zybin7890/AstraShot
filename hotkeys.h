@@ -1,13 +1,14 @@
 #pragma once
 #include <QObject>
+#include <QTimer>
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
 #include <QMap>
+#include <QStringList>
 #else
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusObjectPath>
-#include <QTimer>
 #include <QVariantMap>
 
 using ShortcutList = QList<QPair<QString, QVariantMap>>;
@@ -40,12 +41,20 @@ signals:
     void changed ();
 #ifdef Q_OS_WIN
 private:
+    struct Binding
+    {
+        QString id, text;
+    };
     QMap<int, QString> active;
+    QMap<int, Binding> pending;
+    QStringList        errors;
+    QTimer             retry;
     QString            note;
     bool               editing = false;
     bool               nativeEventFilter ( const QByteArray& type, void* message, qintptr* result ) override;
     void               release ();
     QString            registerKeys ( const QMap<QString, QString>& shortcuts );
+    QString            tryPending ();
 #else
 private slots:
     void response ( uint result, const QVariantMap& data );

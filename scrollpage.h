@@ -1,5 +1,9 @@
 #pragma once
 #include "scrolljoin.h"
+#ifdef Q_OS_WIN
+#include "autoscroll_win.h"
+#include <QElapsedTimer>
+#endif
 
 #include <functional>
 #include <QTimer>
@@ -87,9 +91,18 @@ private:
     ScreenStream*    source = nullptr;
     QImage           first;
     bool             completed = false;
+#ifdef Q_OS_WIN
+    AutoScroll       wheel;
+    QElapsedTimer    wheelClock;
+    QCheckBox*       autoWheel;
+    bool             driving = false;
+    void             drive ( ScrollJoin::Result match );
+#endif
     StitchAxis       chosen;
     qint64           previousKey = 0;
     bool             repeated    = false;
+    int              idleFrames  = 0;
+    void             finishMotion ();
     QRect            previous, crop;
     QString          scrollWarning;
     QSize            original, frameSize;

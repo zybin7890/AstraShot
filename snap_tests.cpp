@@ -530,6 +530,93 @@ private slots:
         QCOMPARE ( spy.count (), 1 );
         QCOMPARE ( spy.at ( 0 ).first ().value<Output> (), Output::Copy );
     }
+    void constrainedCrop ()
+    {
+        const auto im = board ();
+        Canvas     c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        auto drag = [ & ] ( QPointF a, QPointF b, Qt::KeyboardModifiers keys = {} )
+        {
+            mouse ( c, a, QEvent::MouseButtonPress, keys );
+            mouse ( c, b, QEvent::MouseButtonRelease, keys );
+        };
+        drag ( { 200, 150 }, { 319, 229 } );
+        QCOMPARE ( c.area (), QRect ( 200, 150, 120, 80 ) );
+        drag ( { 241, 194 }, { 260, 202 }, Qt::ShiftModifier );
+        QCOMPARE ( c.area (), QRect ( 219, 150, 120, 80 ) );
+        drag ( { 260, 202 }, { 255, 222 }, Qt::ShiftModifier );
+        QCOMPARE ( c.area (), QRect ( 219, 170, 120, 80 ) );
+        drag ( { 339, 250 }, { 355, 260 }, Qt::ShiftModifier );
+        QCOMPARE ( c.area (), QRect ( 219, 170, 136, 136 ) );
+        drag ( { 219, 238 }, { 229, 238 }, Qt::ShiftModifier );
+        QCOMPARE ( c.area (), QRect ( 229, 175, 126, 126 ) );
+        drag ( { 229, 175 }, { 215, 166 }, Qt::AltModifier );
+        QCOMPARE ( c.area (), QRect ( 215, 166, 154, 144 ) );
+        drag ( { 369, 310 }, { 379, 315 }, Qt::ShiftModifier | Qt::AltModifier );
+        QCOMPARE ( c.area (), QRect ( 205, 151, 174, 174 ) );
+        // The left side reaches zero before the pointer reaches the far right.
+        drag ( { 379, 238 }, { 740, 238 }, Qt::AltModifier );
+        QCOMPARE ( c.area (), QRect ( 0, 151, 584, 174 ) );
+        QCOMPARE ( c.result (), im.copy ( c.area () ) );
+    }
+    void moveDuringResize ()
+    {
+        const auto im = board ();
+        Canvas     c ( im );
+        c.resize ( im.size () );
+        c.show ();
+        qApp->processEvents ();
+        mouse ( c, { 200, 150 }, QEvent::MouseButtonPress );
+        mouse ( c, { 319, 229 }, QEvent::MouseButtonRelease );
+        mouse ( c, { 320, 190 }, QEvent::MouseButtonPress );
+        mouse ( c, { 338, 190 }, QEvent::MouseMove, {}, true );
+        QCOMPARE ( c.area (), QRect ( 200, 150, 138, 80 ) );
+        QTest::keyPress ( &c, Qt::Key_Space );
+        mouse ( c, { 306, 204 }, QEvent::MouseMove, {}, true );
+        QCOMPARE ( c.area (), QRect ( 168, 164, 138, 80 ) );
+        QTest::keyRelease ( &c, Qt::Key_Space );
+        mouse ( c, { 318, 204 }, QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), QRect ( 168, 164, 150, 80 ) );
+        // Releasing the mouse first also ends the temporary move.
+        mouse ( c, { 168, 164 }, QEvent::MouseButtonPress );
+        QTest::keyPress ( &c, Qt::Key_Space );
+        mouse ( c, { 200, 150 }, QEvent::MouseButtonRelease );
+        QTest::keyRelease ( &c, Qt::Key_Space );
+        QCOMPARE ( c.area (), QRect ( 200, 150, 150, 80 ) );
+        QCOMPARE ( c.result (), im.copy ( c.area () ) );
+    }
+    void nudgeCropEdges ()
+    {
+        const auto im = board ();
+        Canvas     c ( im );
+        c.resize ( im.size () / 2 );
+        c.show ();
+        qApp->processEvents ();
+        mouse ( c, { 100, 75 }, QEvent::MouseButtonPress );
+        mouse ( c, { 160, 115 }, QEvent::MouseButtonRelease );
+        QCOMPARE ( c.area (), QRect ( 200, 150, 121, 81 ) );
+        QTest::keyClick ( &c, Qt::Key_Left );
+        const auto initial = QRect ( 199, 150, 121, 81 );
+        QCOMPARE ( c.area (), initial );
+        for ( auto key : { Qt::Key_Left, Qt::Key_Up, Qt::Key_Right, Qt::Key_Down } )
+        {
+            QTest::keyClick ( &c, key, Qt::ShiftModifier );
+            QCOMPARE (
+                c.area (),
+                initial.adjusted (
+                    key == Qt::Key_Left, key == Qt::Key_Up, -( key == Qt::Key_Right ), -( key == Qt::Key_Down )
+                )
+            );
+            QTest::keyClick ( &c, key, Qt::ControlModifier );
+            QCOMPARE ( c.area (), initial );
+        }
+        QTest::keyClick ( &c, Qt::Key_A, Qt::ControlModifier );
+        QTest::keyClick ( &c, Qt::Key_Up, Qt::ControlModifier );
+        QTest::keyClick ( &c, Qt::Key_Right, Qt::ControlModifier );
+        QCOMPARE ( c.area (), im.rect () );
+    }
     void precisionAndCopy ()
     {
         auto source = board ();

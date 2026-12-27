@@ -266,6 +266,53 @@ QImage ScreenStream::next ( QString& error )
     return {};
 }
 
+QRect logicalCaptureRect ( const QRect& pixels, QSize full, QSize size, qreal dpi )
+{
+    // QScreen takes logical coordinates. Only use a subregion when all four
+    // edges map to integral screen pixels. Fractional positions are covered by
+    // expanding to the next four logical pixels, never by rescaling the image.
+    if ( pixels.size () != full && dpi >= 1 && qFuzzyCompare ( 4 * dpi, qreal ( qRound ( 4 * dpi ) ) )
+         && size * dpi == full )
+    {
+        const int left = qFloor ( pixels.x () / ( 4 * dpi ) ) * 4;
+        const int top = qFloor ( pixels.y () / ( 4 * dpi ) ) * 4;
+        const int right = qMin ( size.width (), qCeil ( ( pixels.right () + 1 ) / ( 4 * dpi ) ) * 4 );
+        const int bottom = qMin ( size.height (), qCeil ( ( pixels.bottom () + 1 ) / ( 4 * dpi ) ) * 4 );
+        const QRect capture ( left, top, right - left, bottom - top );
+        return capture;
+    }
+    return {};
+}
+
+QImage ScreenStream::nextRegion ( const QRect& pixels, QSize full, QString& error )
+{
+    if ( !active || !screen || !QRect ( QPoint (), full ).contains ( pixels ) )
+    {
+        error = "屏幕或选区已经改变。";
+        return {};
+    }
+    const auto dpi = screen->devicePixelRatio ();
+    const auto capture = logicalCaptureRect ( pixels, full, screen->size (), dpi );
+    if ( !capture.isEmpty () )
+    {
+        auto image = screen->grabWindow ( 0, capture.x (), capture.y (), capture.width (), capture.height () ).toImage ();
+        const auto part = pixels.translated ( -( capture.topLeft () * dpi ) );
+        if ( !image.isNull () && image.size () == capture.size () * dpi && image.rect ().contains ( part ) )
+        {
+            image.setDevicePixelRatio ( 1 );
+            return image.rect () == part ? image : image.copy ( part );
+        }
+    }
+    const auto frame = next ( error );
+    if ( frame.size () != full )
+    {
+        if ( error.isEmpty () )
+            error = "共享画面尺寸变化，已结束本次拼接。";
+        return {};
+    }
+    return pixels.size () == full ? frame : frame.copy ( pixels );
+}
+
 void ScreenStream::closed ( const QVariantMap& )
 {
     session.clear ();

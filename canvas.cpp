@@ -1,6 +1,7 @@
 #include "canvas.h"
 
 #include "profile.h"
+#include "qrui.h"
 
 #include <cmath>
 #include <QApplication>
@@ -99,6 +100,53 @@ int clamp ( int n, int a, int b )
 {
     return qBound ( a, n, qMax ( a, b ) );
 }
+Qt::CursorShape edgeCursor ( int edges )
+{
+    if ( edges == Left || edges == Right )
+        return Qt::SizeHorCursor;
+    if ( edges == Top || edges == Bottom )
+        return Qt::SizeVerCursor;
+    return edges == ( Left | Top ) || edges == ( Right | Bottom ) ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor;
+}
+QRect resizeCrop ( QRect start, QSize bounds, int edges, QPoint delta, Qt::KeyboardModifiers keys = {} )
+{
+    const bool symmetric = keys.testFlag ( Qt::AltModifier );
+    const int  x         = edges & Left ? -1 : edges & Right ? 1 : 0;
+    const int  y         = edges & Top ? -1 : edges & Bottom ? 1 : 0;
+    // Use pixel counts rather than inclusive right/bottom coordinates. A centred
+    // edge pair must stop as soon as either side reaches the image boundary.
+    const auto limit = [ symmetric ] ( int pos, int len, int extent, int direction )
+    {
+        if ( symmetric || !direction )
+            return len + 2 * qMin ( pos, extent - pos - len );
+        return direction < 0 ? pos + len : extent - pos;
+    };
+    const auto origin = [ symmetric ] ( int pos, int len, int next, int direction )
+    {
+        if ( symmetric || !direction )
+            return ( 2 * pos + len - next ) / 2;
+        return direction < 0 ? pos + len - next : pos;
+    };
+    const int maxW = limit ( start.x (), start.width (), bounds.width (), x );
+    const int maxH = limit ( start.y (), start.height (), bounds.height (), y );
+    const int step = symmetric ? 2 : 1;
+    // An even pixel span has a half-pixel centre, so 2 is its symmetric minimum.
+    const int minW = symmetric && start.width () % 2 == 0 ? 2 : 1;
+    const int minH = symmetric && start.height () % 2 == 0 ? 2 : 1;
+    int       w    = qMax ( minW, start.width () + x * delta.x () * step );
+    int       h    = qMax ( minH, start.height () + y * delta.y () * step );
+    if ( keys.testFlag ( Qt::ShiftModifier ) )
+    {
+        const int size = !x ? h : !y ? w : qMax ( w, h );
+        w = h = qMin ( size, qMin ( maxW, maxH ) );
+    }
+    else
+    {
+        w = qMin ( w, maxW );
+        h = qMin ( h, maxH );
+    }
+    return { origin ( start.x (), start.width (), w, x ), origin ( start.y (), start.height (), h, y ), w, h };
+}
 } // namespace
 
 Canvas::Canvas ( QImage frame, bool selectAll, const QList<CropRecord>& recent )
@@ -151,6 +199,7 @@ Canvas::Canvas ( QImage frame, bool selectAll, const QList<CropRecord>& recent )
     presets[ Tool::Blur ].mosaicSize   = 12;
     presets[ Tool::Blur ].weight       = 24;
     lensEnabled                        = QSettings ().value ( "lens", true ).toBool ();
+    qr = new SelectionQr ( this, [ this ] { return result (); } );
     actions ();
     buildSelectionTools ();
     setTool ( Tool::Select );
@@ -706,6 +755,7 @@ void Canvas::turn ( qreal degrees )
 
 void Canvas::commit ()
 {
+    qr->invalidate ();
     undoList << marks;
     if ( undoList.size () > 100 )
         undoList.removeFirst ();
@@ -721,6 +771,7 @@ void Canvas::undo ( bool forward )
         undoList << redoList.takeLast ();
     else if ( !forward && undoList.size () > 1 )
         redoList << undoList.takeLast ();
+    qr->invalidate ();
     marks   = undoList.constLast ();
     current = -1;
     positionTools ();
@@ -760,7 +811,10 @@ void Canvas::positionTools ()
     options->setVisible ( visible && ( current >= 0 || ( tool != Tool::Select && tool != Tool::Spotlight ) ) );
     positionSelectionTools ();
     if ( !visible )
+    {
+        qr->position ( {}, {}, {} );
         return;
+    }
     if ( !options->isHidden () )
         syncStyle ();
     buttons[ tips.size () ]->setEnabled ( undoList.size () > 1 );
@@ -804,6 +858,7 @@ void Canvas::positionTools ()
             y = 10;
     }
     bar->move ( x, qMax ( 8, y ) );
+    qr->position ( selection, r.toAlignedRect (), QRect ( bar->pos (), QSize ( bar->width (), total ) ) );
     cornerBar->move ( clamp ( x, 8, width () - cornerBar->width () - 8 ), bar->geometry ().bottom () + 7 );
     options->move (
         clamp ( x + bar->width () - options->width (), 8, width () - options->width () - 8 ),
@@ -1478,14 +1533,8 @@ void Canvas::mouseMoveEvent ( QMouseEvent* e )
             break;
         }
         int edge = tool == Tool::Select ? edgeAt ( e->position () ) : 0;
-        if ( edge == Left || edge == Right )
-            setCursor ( Qt::SizeHorCursor );
-        else if ( edge == Top || edge == Bottom )
-            setCursor ( Qt::SizeVerCursor );
-        else if ( edge )
-            setCursor (
-                edge == ( Left | Top ) || edge == ( Right | Bottom ) ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor
-            );
+        if ( edge )
+            setCursor ( edgeCursor ( edge ) );
         else if ( markAt ( e->position () ) >= 0 )
             setCursor ( Qt::OpenHandCursor );
         else
@@ -1507,22 +1556,24 @@ void Canvas::mouseMoveEvent ( QMouseEvent* e )
             QPoint ( qMax ( point.x (), anchor.x () ), qMax ( point.y (), anchor.y () ) )
         );
         break;
+    case Slide:
     case Move:
+        if ( cutout.isEmpty () && e->modifiers ().testFlag ( Qt::ShiftModifier ) )
+        {
+            if ( qAbs ( delta.x () ) >= qAbs ( delta.y () ) )
+                delta.setY ( 0 );
+            else
+                delta.setX ( 0 );
+        }
         selection.moveTopLeft (
             { clamp ( original.left () + delta.x (), 0, image.width () - original.width () ),
                 clamp ( original.top () + delta.y (), 0, image.height () - original.height () ) }
         );
         break;
     case Adjust:
-        selection = original;
-        if ( edges & Left )
-            selection.setLeft ( clamp ( original.left () + delta.x (), 0, original.right () ) );
-        if ( edges & Right )
-            selection.setRight ( clamp ( original.right () + delta.x (), original.left (), image.width () - 1 ) );
-        if ( edges & Top )
-            selection.setTop ( clamp ( original.top () + delta.y (), 0, original.bottom () ) );
-        if ( edges & Bottom )
-            selection.setBottom ( clamp ( original.bottom () + delta.y (), original.top (), image.height () - 1 ) );
+        selection = resizeCrop (
+            original, image.size (), edges, delta, cutout.isEmpty () ? e->modifiers () : Qt::KeyboardModifiers{}
+        );
         break;
     case ResizeMark:
     case TurnMark:
@@ -1573,6 +1624,8 @@ void Canvas::mouseReleaseEvent ( QMouseEvent* e )
     auto old = drag;
     drag     = Idle;
     lens     = false;
+    if ( old == Slide )
+        setCursor ( edgeCursor ( edges ) );
     if ( old == Trace )
         return finishDraft ();
     if ( old == Compose )
@@ -1702,6 +1755,16 @@ void Canvas::wheelEvent ( QWheelEvent* e )
 }
 void Canvas::keyReleaseEvent ( QKeyEvent* e )
 {
+    if ( e->key () == Qt::Key_Space && drag == Slide && !e->isAutoRepeat () )
+    {
+        original = selection;
+        anchor   = point;
+        drag     = Adjust;
+        lens     = lensEnabled;
+        setCursor ( edgeCursor ( edges ) );
+        update ();
+        return;
+    }
     if ( e->key () == Qt::Key_Shift && !e->isAutoRepeat () )
     {
         bypassHeld = false;
@@ -1749,6 +1812,21 @@ void Canvas::keyPressEvent ( QKeyEvent* e )
         clearHover ();
         update ();
         return;
+    }
+    if ( key == Qt::Key_Space )
+    {
+        if ( e->isAutoRepeat () )
+            return;
+        if ( drag == Adjust && cutout.isEmpty () )
+        {
+            original = selection;
+            anchor   = point;
+            drag     = Slide;
+            lens     = false;
+            setCursor ( Qt::SizeAllCursor );
+            update ();
+            return;
+        }
     }
     if ( drag != Idle )
         return;
@@ -1809,6 +1887,18 @@ void Canvas::keyPressEvent ( QKeyEvent* e )
     {
         if ( !e->isAutoRepeat () && !selection.isEmpty () )
             emit requested ( Output::Translate );
+        return;
+    }
+    if ( ( key == Qt::Key_Q && !e->modifiers () )
+         || ( key == Qt::Key_D && e->modifiers () == Qt::ShiftModifier ) )
+    {
+        if ( !e->isAutoRepeat () && drag == Idle )
+        {
+            if ( key == Qt::Key_Q )
+                qr->toggle ();
+            else if ( !selection.isEmpty () )
+                qr->inspect ();
+        }
         return;
     }
     if ( !ctrl && key == Qt::Key_C && e->modifiers ().testFlag ( Qt::AltModifier ) )
@@ -1888,6 +1978,14 @@ void Canvas::keyPressEvent ( QKeyEvent* e )
     QPoint d ( ( key == Qt::Key_Right ) - ( key == Qt::Key_Left ), ( key == Qt::Key_Down ) - ( key == Qt::Key_Up ) );
     if ( d.isNull () )
         return;
+    if ( current < 0 && cutout.isEmpty () && ( ctrl != shift ) )
+    {
+        const int edge = d.x () < 0 ? Left : d.x () > 0 ? Right : d.y () < 0 ? Top : Bottom;
+        selection = resizeCrop ( selection, image.size (), edge, ctrl ? d : -d );
+        positionTools ();
+        update ();
+        return;
+    }
     if ( shift )
         d *= 10;
     if ( current >= 0 )

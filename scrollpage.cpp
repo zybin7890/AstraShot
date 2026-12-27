@@ -309,6 +309,12 @@ ScrollPage::ScrollPage ( QWidget* parent, Source provider )
     minimize->setObjectName ( "scrollMinimize" );
     minimize->setChecked ( true );
     side->addWidget ( minimize );
+#ifdef Q_OS_WIN
+    autoWheel = new QCheckBox ( "鼠标在选区内时自动滚动" );
+    autoWheel->setObjectName ( "scrollWheel" );
+    autoWheel->setToolTip ( "选中后，将鼠标移至前台窗口的选区。移出暂停，切换窗口或不再匹配时停止。" );
+    side->addWidget ( autoWheel );
+#endif
     autoCrop = new QCheckBox ( "回滚时自动裁剪" );
     autoCrop->setObjectName ( "scrollAutoCrop" );
     autoCrop->setToolTip ( "只裁剪能在最近记录中核对的位置，无法确认时保留原图。" );
@@ -422,7 +428,7 @@ ScrollPage::ScrollPage ( QWidget* parent, Source provider )
         }
     );
     side->addWidget ( manual );
-    timer.setInterval ( 125 );
+    timer.setTimerType ( Qt::PreciseTimer );
     connect ( &timer, &QTimer::timeout, this, &ScrollPage::sample );
     connect ( qApp, &QCoreApplication::aboutToQuit, this, &ScrollPage::leave );
 }
@@ -621,13 +627,30 @@ void ScrollPage::start ()
     updateState ( Live );
     if ( minimize->isChecked () )
         window ()->showMinimized ();
-    timer.start ( minimize->isChecked () ? 375 : 125 );
+    idleFrames = 0;
+#ifdef Q_OS_WIN
+    wheel.reset ();
+    wheelClock.start ();
+    driving = autoWheel->isChecked () && !simulated && source && source->capturedScreen ();
+    if ( driving )
+        help->setText ( "把鼠标放在要滚动的窗口选区内，移出暂停。切换窗口时停止自动滚动。" );
+#endif
+    timer.start ( minimize->isChecked () ? 230 : 40 );
+}
+void ScrollPage::finishMotion ()
+{
+    const auto tail = join.finishPending ();
+    if ( tail == ScrollJoin::Appended || tail == ScrollJoin::Cropped )
+        scrollWarning.clear ();
+    else if ( tail == ScrollJoin::Uncertain )
+        scrollWarning = "最后一屏重叠不足，已保留上一次匹配结果。";
 }
 void ScrollPage::pause ()
 {
     if ( !running () )
         return;
     timer.stop ();
+    finishMotion ();
     join.clearPending ();
     updateState ( Paused );
     refreshPreview ();
@@ -636,6 +659,8 @@ void ScrollPage::stop ()
 {
     if ( !inProgress () )
         return;
+    if ( running () )
+        finishMotion ();
     release ();
     if ( !join.sections () )
     {
@@ -650,27 +675,57 @@ void ScrollPage::stop ()
     if ( window ()->isMinimized () )
         window ()->showNormal ();
 }
+#ifdef Q_OS_WIN
+void ScrollPage::drive ( ScrollJoin::Result match )
+{
+    if ( !driving || !running () || !source || !join.sections () )
+        return;
+    if ( wheel.tick ( source->capturedScreen (), frameSize, crop, join.orientation ().horizontal (),
+             match, join.lastDelta (), wheelClock.elapsed () ) )
+        return;
+    driving = false;
+    autoWheel->setChecked ( false );
+    pause ();
+    if ( scrollWarning.isEmpty () )
+        message->setText ( "已暂停自动滚动。可预览结果或继续手动滚动。" );
+    if ( window ()->isMinimized () )
+        emit statusChanged ( "自动滚动已暂停 · 返回查看长图" );
+}
+#endif
 void ScrollPage::sample ()
 {
     if ( !running () )
         return;
-    if ( timer.interval () != 125 )
-        timer.setInterval ( 125 );
+    if ( timer.interval () > 80 )
+        timer.setInterval ( 40 );
     QString error;
-    auto    frame = simulated ? simulated () : source->next ( error );
+    const bool direct = !simulated && source->capturedScreen ();
+    auto frame = simulated ? simulated () : direct ? source->nextRegion ( crop, frameSize, error ) : source->next ( error );
     if ( !error.isEmpty () )
         return interrupted ( error );
-    if ( frame.isNull () || frameSize != frame.size () )
+    if ( frame.isNull () || ( direct ? crop.size () : frameSize ) != frame.size () )
         return interrupted ( "共享画面尺寸变化，已结束本次拼接。" );
     // ScreenStream returns the same image when the compositor omits a
     // frame. Observe it twice for stability, then avoid further copies.
     if ( repeated && previousKey == frame.cacheKey () )
+    {
+        if ( idleFrames < 5 && ++idleFrames == 5 )
+            timer.setInterval ( 80 );
+#ifdef Q_OS_WIN
+        drive ( ScrollJoin::Duplicate );
+#endif
         return;
+    }
     repeated            = previousKey == frame.cacheKey ();
     previousKey         = frame.cacheKey ();
-    auto       selected = crop == frame.rect () ? frame : frame.copy ( crop );
+    auto       selected = direct || crop == frame.rect () ? frame : frame.copy ( crop );
     const bool across   = join.orientation ().horizontal ();
-    switch ( join.observe ( selected ) )
+    const auto match = join.observe ( selected );
+    idleFrames = match == ScrollJoin::Duplicate ? qMin ( 5, idleFrames + 1 ) : 0;
+    const int interval = idleFrames >= 5 ? 80 : 40;
+    if ( timer.interval () != interval )
+        timer.setInterval ( interval );
+    switch ( match )
     {
     case ScrollJoin::Waiting:
     case ScrollJoin::Duplicate:
@@ -711,6 +766,9 @@ void ScrollPage::sample ()
         interrupted ( "选区尺寸变化，已停止共享。" );
         break;
     }
+#ifdef Q_OS_WIN
+    drive ( match );
+#endif
 }
 void ScrollPage::updateState ( State next )
 {
@@ -721,6 +779,9 @@ void ScrollPage::updateState ( State next )
     directionBox->setVisible ( selecting );
     autoCrop->setVisible ( selecting );
     minimize->setVisible ( selecting || state == Paused );
+#ifdef Q_OS_WIN
+    autoWheel->setVisible ( selecting || state == Paused );
+#endif
     primary->setVisible ( selecting || inProgress () );
     primary->setEnabled ( true );
     secondary->setVisible ( inProgress () );
@@ -750,10 +811,10 @@ void ScrollPage::updateState ( State next )
         primary->setText ( "暂停拼接" );
         primary->setIcon ( glyph ( Pause, Qt::white ) );
         help->setText (
-            join.orientation ().horizontal () ? "向右滚动或拖动横向滚动条。每屏停留片刻，保留约三分之一的内容。"
-                                              : "向下滚动，每屏停留片刻并保留约三分之一的内容。窗口请移出选区。"
+            join.orientation ().horizontal () ? "向右连续滚动，保留至少三分之一重叠。遇到重复内容时放慢。"
+                                              : "向下连续滚动，保留至少三分之一重叠。避免用窗口遮住选区。"
         );
-        message->setText ( "正在等待画面稳定…" );
+        message->setText ( "正在读取首屏…" );
         break;
     case Paused:
         badge->setText ( "已暂停" );
