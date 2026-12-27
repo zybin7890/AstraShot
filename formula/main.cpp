@@ -49,7 +49,7 @@ QImage readScreenshot ()
     return reader.read ();
 }
 
-QImage inkBox ( const QImage& source )
+QImage inkBox ( const QImage& source, QSize* extent = nullptr )
 {
     auto   gray = source.convertToFormat ( QImage::Format_Grayscale8 );
     int    lo = 255, hi = 0;
@@ -87,7 +87,9 @@ QImage inkBox ( const QImage& source )
     if ( left >= right || top >= bottom )
         return {};
     const int w = right - left + 1, h = bottom - top + 1;
-    auto      roundUp = [] ( int n )
+    if ( extent )
+        *extent = QSize ( w, h );
+    auto roundUp = [] ( int n )
     {
         return ( n + stride - 1 ) / stride * stride;
     };
@@ -256,6 +258,240 @@ Reading decode ( Runtime& decoder, Ort::Value features, const QStringList& vocab
     }
     return {};
 }
+
+// A standalone grid can resemble two fractions to a single-line OCR model.
+// Keep the printed glyphs, replace only their layout with inline separators,
+// then require independent readings to agree before reconstructing the grid.
+struct Band
+{
+    int begin, end;
+    int size () const
+    {
+        return end - begin;
+    }
+};
+QList<Band> projections ( const QImage& image, bool rows, int gap )
+{
+    QList<Band> out;
+    const int   length = rows ? image.height () : image.width ();
+    const int   count  = rows ? image.width () : image.height ();
+    for ( int i = 0; i < length; ++i )
+    {
+        bool ink = false;
+        for ( int j = 0; j < count && !ink; ++j )
+            ink = image.constScanLine ( rows ? i : j )[ rows ? j : i ] < 128;
+        if ( !ink )
+            continue;
+        if ( out.isEmpty () || i - out.last ().end >= gap )
+            out.append ( Band{ i, i + 1 } );
+        else
+            out.last ().end = i + 1;
+    }
+    return out;
+}
+
+// Require mirrored parentheses or straight brackets with caps at both ends.
+// Allow a gap in the middle where an extensible delimiter may be joined.
+QString removeFences ( QImage& img )
+{
+    const int w = img.width (), h = img.height ();
+    int       tips = 0, caps = 0, shaft = 0;
+    for ( int y = 0; y < h; ++y )
+    {
+        auto* line = img.scanLine ( y );
+        int   l = 0, r = w;
+        while ( l < w && line[ l ] >= 128 )
+            ++l;
+        while ( r > l && line[ r - 1 ] >= 128 )
+            --r;
+        const int edge = qMin ( y, h - 1 - y );
+        if ( edge > h / 4 && ( l == w || ( l > h / 18 && w - r > h / 18 ) ) )
+            continue;
+        if ( l == w )
+            return {};
+        if ( qAbs ( l - ( w - r ) ) > qMax ( 2, h / 40 ) || r - l < w / 3 )
+            return {};
+        int a = l, b = r;
+        while ( a < r && line[ a ] < 128 )
+            ++a;
+        while ( b > l && line[ b - 1 ] < 128 )
+            --b;
+        if ( a >= b || a > w / 3 || w - b > w / 3 || qAbs ( ( a - l ) - ( r - b ) ) > qMax ( 2, h / 36 ) )
+            return {};
+        if ( edge < h / 16 )
+        {
+            if ( l >= h / 20 && w - r >= h / 20 )
+                ++tips;
+            if ( l <= 1 && w - r <= 1 && a >= qMax ( 3, h / 14 ) && w - b >= qMax ( 3, h / 14 ) )
+                ++caps;
+        }
+        if ( edge > h / 4 && l <= h / 18 && w - r <= h / 18 && a - l <= h / 16 && r - b <= h / 16 )
+            ++shaft;
+        std::fill_n ( line, a + 1, 255 );
+        std::fill ( line + b - 1, line + w, 255 );
+    }
+    if ( shaft < h / 8 )
+        return {};
+    if ( tips >= h / 12 )
+        return QStringLiteral ( "pmatrix" );
+    if ( caps >= qMax ( 2, h / 40 ) )
+        return QStringLiteral ( "bmatrix" );
+    return {};
+}
+
+QString matrixReading (
+    const QImage&      original,
+    QSize              bounds,
+    Runtime&           encoder,
+    Runtime&           decoder,
+    const QStringList& vocab
+)
+{
+    if ( bounds.height () < 44 || bounds.height () > 768 || bounds.width () < 44 || bounds.width () > 2048 )
+        return {};
+    QImage img = original.copy ( QRect ( QPoint (), bounds ) );
+    if ( img.isNull () )
+        return {};
+    const auto env = removeFences ( img );
+    if ( env.isEmpty () )
+        return {};
+    // Estimate the type size from row pitch. Keep touching digits together,
+    // but split columns on sustained whitespace across the entire grid.
+    const auto rows = projections ( img, true, qMax ( 2, bounds.height () / 22 ) );
+    if ( rows.size () < 2 || rows.size () > 4 )
+        return {};
+    const double pitch =
+        ( rows.last ().begin + rows.last ().end - rows.first ().begin - rows.first ().end ) * .5 / ( rows.size () - 1 );
+    const double em = pitch / 1.4;
+    if ( em < 12 )
+        return {};
+    const auto cols = projections ( img, false, qRound ( em * .55 ) );
+    if ( cols.size () < 2 || cols.size () > 4 )
+        return {};
+    const int    n = rows.size () * cols.size (), margin = qRound ( em * .36 ), sep = qRound ( em * .70 );
+    QList<QRect> glyphs;
+    QList<bool>  negative;
+    for ( auto row : rows )
+    {
+        // A thin horizontal fraction rule is not a row of cells.
+        if ( row.size () < em * .25 || row.size () > em * 1.05 )
+            return {};
+        for ( auto col : cols )
+        {
+            QRect box ( col.begin, row.begin, col.size (), row.size () );
+            auto  glyph = img.copy ( box );
+            auto  x = projections ( glyph, false, 1 ), y = projections ( glyph, true, 1 );
+            if ( x.isEmpty () || y.isEmpty () )
+                return {};
+            QRect rect (
+                x.first ().begin,
+                y.first ().begin,
+                x.last ().end - x.first ().begin,
+                y.last ().end - y.first ().begin
+            );
+            if ( rect.height () < em * .24 || rect.width () > 2 * em )
+                return {};
+            glyphs.append ( rect.translated ( box.topLeft () ) );
+            // Verify any leading minus in the image as well: the line model
+            // sometimes drops one even when its probability is high.
+            const auto first   = x.first ();
+            auto       mark    = glyph.copy ( first.begin, 0, first.size (), glyph.height () );
+            auto       strokes = projections ( mark, true, 1 );
+            negative.append (
+                x.size () > 1 && first.size () > em * .35 && strokes.size () == 1 && strokes.first ().size () < em * .14
+            );
+        }
+    }
+    // Retain each glyph's baseline within its original row. The synthetic
+    // separator must be read back exactly once between consecutive cells.
+    auto read = [ & ] ( int start, int end, char separator, int target ) -> QStringList
+    {
+        int span = ( end - start - 1 ) * ( margin * 2 + sep );
+        for ( int i = start; i < end; ++i )
+            span += glyphs[ i ].width ();
+        QImage line ( span, qCeil ( em * 1.6 ), QImage::Format_Grayscale8 );
+        if ( line.isNull () )
+            return {};
+        line.fill ( 255 );
+        QPainter p ( &line );
+        p.setRenderHint ( QPainter::Antialiasing );
+        double center = line.height () * .48;
+        int    x      = 0;
+        for ( int i = start; i < end; ++i )
+        {
+            auto g   = glyphs.at ( i );
+            auto row = rows.at ( i / cols.size () );
+            int  y   = qRound ( center + g.top () - ( row.begin + row.end ) * .5 - em * .055 );
+            p.drawImage ( x, y, img, g.x (), g.y (), g.width (), g.height () );
+            x += g.width ();
+            if ( i + 1 == end )
+                break;
+            x += margin;
+            double thick = em * .048;
+            auto   bar   = [ & ] ( double dy )
+            {
+                p.fillRect ( QRectF ( x, center + dy - thick * .5, sep, thick ), Qt::black );
+            };
+            if ( separator == '+' )
+            {
+                bar ( 0 );
+                p.fillRect ( QRectF ( x + sep * .5 - thick * .5, center - sep * .5, thick, sep ), Qt::black );
+            }
+            else
+            {
+                bar ( -em * .09 );
+                bar ( em * .09 );
+            }
+            x += margin + sep;
+        }
+        p.end ();
+        auto bands = projections ( line, true, 1 );
+        if ( bands.isEmpty () )
+            return {};
+        const int top = bands.first ().begin, height = bands.last ().end - top;
+        if ( qint64 ( span ) * target > qint64 ( maxWidth ) * height )
+            return {};
+        auto input = inkBox ( line.copy ( 0, top, span, height ).scaledToHeight ( target, Qt::SmoothTransformation ) );
+        if ( input.isNull () || input.width () > maxWidth )
+            return {};
+        const auto result = decode ( decoder, vision ( encoder, input ), vocab );
+        auto       values = result.latex.split ( separator );
+        if ( result.loss > .045 || result.peak > .40 || values.size () != end - start )
+            return {};
+        static const QRegularExpression scalar ( QStringLiteral ( R"(^-?(?:[0-9]+|[a-zA-Z]|\\[a-zA-Z]+)$)" ) );
+        for ( int i = start; i < end; ++i )
+        {
+            const auto& v = values.at ( i - start );
+            if ( !scalar.match ( v ).hasMatch () || v.startsWith ( '-' ) != negative.at ( i ) )
+                return {};
+        }
+        return values;
+    };
+    // Long repeated sequences confuse the autoregressive decoder. Use at
+    // most two groups of up to eight cells, and require two agreeing votes.
+    QStringList values;
+    for ( int start = 0; start < n; )
+    {
+        const int end = n - start > 8 ? n / 2 : n;
+        auto      a = read ( start, end, '=', 12 ), b = read ( start, end, '+', 14 );
+        if ( a.isEmpty () || a != b )
+        {
+            if ( a.isEmpty () && b.isEmpty () )
+                return {};
+            auto c = b.isEmpty () ? read ( start, end, '+', 12 ) : read ( start, end, '=', 14 );
+            if ( c.isEmpty () || ( c != a && c != b ) )
+                return {};
+            a = c;
+        }
+        values += a;
+        start = end;
+    }
+    QStringList lines;
+    for ( int i = 0; i < n; i += cols.size () )
+        lines.append ( values.mid ( i, cols.size () ).join ( '&' ) );
+    return QStringLiteral ( "\\begin{%1}%2\\end{%1}" ).arg ( env, lines.join ( QStringLiteral ( "\\\\" ) ) );
+}
+
 QString recognize ( QImage image, const QDir& models )
 {
     auto vocab = vocabulary ( models.filePath ( "tokenizer.json" ) );
@@ -296,10 +532,15 @@ QString recognize ( QImage image, const QDir& models )
     auto best    = decode ( decoder, vision ( encoder, image ), vocab );
     if ( !best.reliable () )
     {
+        QSize      extent;
+        const auto original = inkBox ( paper, &extent );
+        const auto matrix   = matrixReading ( original, extent, encoder, decoder, vocab );
+        if ( !matrix.isEmpty () )
+            return matrix;
+
         // The model may greatly overestimate the font size of large typesetting.
         // Try adjacent buckets and smaller proportional scales on uncertain text.
-        auto         original = inkBox ( paper );
-        const int    w        = image.width ();
+        const int    w = image.width ();
         QList<QSize> seen{ image.size () };
         for ( const int width : { w - stride, w * 2 / 3, w / 2, w + stride, w * 3 / 4 } )
         {

@@ -118,7 +118,7 @@ Shift+9 选择模糊，Shift+7 选择马赛克。需要彻底遮住文字时，�
 
 ### 把公式复制到笔记
 
-下载[兼容的独立公式组件](https://github.com/zybin7890/AstraShot/releases/download/v1.7.0/astrashot-formula_1.7.0_amd64.deb)，执行 `sudo apt install ./astrashot-formula_1.7.0_amd64.deb`。安装后框选单行公式，在选区或贴图按 Shift+E。也可在「文字识别」窗口点「公式」。识别时滚轮放大原图，拖动检查上下标。校对后选「源码」「行内」或「独立行」，按 Ctrl+Enter 复制 LaTeX。关闭窗口会取消识别。
+下载[兼容的独立公式组件](https://github.com/zybin7890/AstraShot/releases/download/formula-1.8.0/astrashot-formula_1.8.0_amd64.deb)，执行 `sudo apt install ./astrashot-formula_1.8.0_amd64.deb`。安装后框选一行公式或带括号的独立矩阵，在选区或贴图按 Shift+E。也可在「文字识别」窗口点「公式」。识别时滚轮放大原图，拖动检查上下标。校对后选「源码」「行内」或「独立行」，按 Ctrl+Enter 复制 LaTeX。关闭窗口会取消识别。
 
 模型只在识别时载入。小字号、相似字母、复杂排版及低对比度图像可能产生错误。未安装组件时仍可手动输入。模型来源、校验值与构建方式见 [公式组件](formula/README.md)。
 
