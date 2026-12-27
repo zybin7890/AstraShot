@@ -524,6 +524,8 @@ private slots:
                 waitFor ( 120 );
                 QCOMPARE ( probe->starts, mode );
                 panel.reject ();
+                QVERIFY ( !panel.isRecording () );
+                QCOMPARE ( source->currentIndex (), 0 );
                 QCOMPARE ( probe->stops, mode );
                 auto reads = probe->reads;
                 waitFor ( 100 );

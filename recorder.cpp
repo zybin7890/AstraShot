@@ -915,6 +915,7 @@ void Recorder::reject ()
     if ( stage == Finishing )
         return;
     cleanup ();
+    setStage ( Idle );
     QDialog::reject ();
 }
 void Recorder::begin ()
