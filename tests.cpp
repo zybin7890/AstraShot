@@ -1564,14 +1564,23 @@ private slots:
             QImageReader reader ( path, "webp" );
             QVERIFY2 ( reader.canRead (), qPrintable ( reader.errorString () ) );
             QVERIFY ( reader.supportsAnimation () );
-            QVERIFY ( reader.imageCount () >= 14 );
-            auto first = reader.read ();
-            QCOMPARE ( first.size (), QSize ( 576, 345 ) );
-            const auto second = reader.read ();
-            QCOMPARE ( second.size (), first.size () );
-            QVERIFY ( first != second );
-            QCOMPARE ( reader.nextImageDelay (), 50 );
+            const int count = reader.imageCount ();
+            QVERIFY ( count >= 14 );
             QCOMPARE ( reader.loopCount (), -1 );
+            // The encoder can hold the previous image for a late capture, even
+            // at startup. Check the cadence and motion across the entire clip.
+            QImage previous;
+            int    changes = 0;
+            for ( int i = 0; i < count; ++i )
+            {
+                const auto current = reader.read ();
+                QCOMPARE ( current.size (), QSize ( 576, 345 ) );
+                QCOMPARE ( reader.nextImageDelay (), 50 );
+                if ( i && current != previous )
+                    ++changes;
+                previous = current;
+            }
+            QVERIFY2 ( changes >= 8, qPrintable ( QString::number ( changes ) ) );
             return;
         }
         QProcess probe;
