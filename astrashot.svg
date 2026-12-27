@@ -1,6 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-<defs><linearGradient id="sea" x2="1" y2="1"><stop stop-color="#26decc"/><stop offset="1" stop-color="#06777b"/></linearGradient></defs>
-<rect x="5" y="5" width="118" height="118" rx="32" fill="url(#sea)"/>
-<path d="M29 54V39Q29 30 38 30H54M74 30H90Q99 30 99 39V54M99 74V89Q99 98 90 98H74M54 98H38Q29 98 29 89V74" fill="none" stroke="white" stroke-width="9" stroke-linecap="round"/>
-<path d="M64 38Q67 61 90 64Q67 67 64 90Q61 67 38 64Q61 61 64 38" fill="#fffbcb"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64">
+<path fill="#00959e" d="M3 13Q3 3 13 3h12v8H13q-2 0-2 2v12H3zm36-10h12q10 0 10 10v12h-8V13q0-2-2-2H39zM3 39h8v12q0 2 2 2h12v8H13Q3 61 3 51zm50 0h8v12q0 10-10 10H39v-8h12q2 0 2-2z"/>
+<rect x="18" y="18" width="28" height="28" rx="4" fill="#fa672d"/>
 </svg>
