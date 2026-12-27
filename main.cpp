@@ -1,6 +1,7 @@
 #include "profile.h"
 #include "studio.h"
 
+#include <cstdio>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDBusConnection>
@@ -11,6 +12,13 @@
 
 int main ( int argc, char** argv )
 {
+#ifdef Q_OS_LINUX
+    if ( argc == 2 && ( qstrcmp ( argv[ 1 ], "--version" ) == 0 || qstrcmp ( argv[ 1 ], "-v" ) == 0 ) )
+    {
+        std::puts ( "AstraShot " ASTRASHOT_VERSION );
+        return 0;
+    }
+#endif
     QApplication app ( argc, argv );
     app.setApplicationName ( "AstraShot" );
     app.setOrganizationName ( "Astra" );
