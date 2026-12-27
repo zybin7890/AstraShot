@@ -13,10 +13,12 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDateTime>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainterPath>
@@ -546,10 +548,32 @@ void PinWindow::setCaption ( QString text )
 }
 void PinWindow::rename ()
 {
-    bool       ok   = false;
-    const auto name = QInputDialog::getText ( this, "贴图名称", "名称留空时隐藏标题", QLineEdit::Normal, title, &ok );
-    if ( ok )
-        setCaption ( name );
+    QInputDialog dialog ( this );
+    dialog.setObjectName ( "pinName" );
+    dialog.setWindowTitle ( "贴图名称" );
+    dialog.setWindowFlag ( Qt::WindowContextHelpButtonHint, false );
+    dialog.setLabelText ( "名称留空时隐藏标题" );
+    dialog.setTextValue ( title );
+    dialog.setOkButtonText ( "重命名" );
+    dialog.setCancelButtonText ( "取消" );
+    if ( auto* layout = dialog.layout () )
+    {
+        layout->setContentsMargins ( 18, 16, 18, 16 );
+        layout->setSpacing ( 12 );
+    }
+    if ( auto* field = dialog.findChild<QLineEdit*> () )
+    {
+        field->setMinimumSize ( 336, 34 );
+        field->selectAll ();
+    }
+    if ( auto* row = dialog.findChild<QDialogButtonBox*> () )
+    {
+        row->layout ()->setSpacing ( 8 );
+        for ( auto* action : row->buttons () )
+            action->setFixedSize ( 96, 32 );
+    }
+    if ( dialog.exec () == QDialog::Accepted )
+        setCaption ( dialog.textValue () );
 }
 void PinWindow::pinTop ()
 {

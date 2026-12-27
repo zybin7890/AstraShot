@@ -3,10 +3,13 @@
 #include "profile.h"
 
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QGraphicsDropShadowEffect>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
+#include <QProxyStyle>
 
 QIcon glyph ( Icon icon, QColor c )
 {
@@ -345,9 +348,57 @@ QWidget* strip ( QWidget* parent )
     return w;
 }
 
+namespace
+{
+class DialogStyle final : public QProxyStyle
+{
+public:
+    DialogStyle ()
+        : QProxyStyle ( "Fusion" )
+    {
+    }
+
+    void polish ( QWidget* widget ) override
+    {
+        QProxyStyle::polish ( widget );
+        auto* action = qobject_cast<QPushButton*> ( widget );
+        auto* row    = action ? qobject_cast<QDialogButtonBox*> ( action->parentWidget () ) : nullptr;
+        if ( !row )
+            return;
+
+        // Only decorate Qt's stock actions. Keep the application's own controls and dialog labels intact.
+        const auto role    = row->standardButton ( action );
+        const bool primary = role == QDialogButtonBox::Ok || role == QDialogButtonBox::Yes
+                          || role == QDialogButtonBox::Save || role == QDialogButtonBox::Open;
+        if ( !primary && role != QDialogButtonBox::No && role != QDialogButtonBox::Cancel
+             && role != QDialogButtonBox::Close )
+            return;
+        auto icon = primary ? Check : Close;
+        if ( role == QDialogButtonBox::Save )
+            icon = Save;
+        if ( role == QDialogButtonBox::Open )
+            icon = Open;
+        action->setProperty ( "shotPrimary", primary );
+        action->setIcon ( glyph ( icon, primary ? "#ffffff" : "#193647" ) );
+        action->setIconSize ( { 17, 17 } );
+        action->setMinimumSize ( 96, 32 );
+        action->setCursor ( Qt::PointingHandCursor );
+        if ( qobject_cast<QMessageBox*> ( row->window () ) )
+        {
+            if ( role == QDialogButtonBox::Ok )
+                action->setText ( "确定" );
+            else if ( role == QDialogButtonBox::Yes )
+                action->setText ( "是(&Y)" );
+            else if ( role == QDialogButtonBox::No )
+                action->setText ( "否(&N)" );
+        }
+    }
+};
+} // namespace
+
 void theme ()
 {
-    qApp->setStyle ( "Fusion" );
+    qApp->setStyle ( new DialogStyle );
     QFont      f        = qApp->font ();
     const auto families = QFontDatabase::families ();
     for ( const auto& family : QStringList{ "Noto Sans CJK SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans" } )
@@ -377,6 +428,9 @@ void theme ()
     qApp->setPalette ( pal );
     qApp->setStyleSheet ( R"(
 QDialog,QWidget#home {background:#f4f7f9;}
+QInputDialog#pinName {background:white;}
+QInputDialog#pinName QLineEdit {padding:4px 10px;border-radius:8px;}
+QInputDialog#pinName QLineEdit:focus {border-color:#00887f;}
 QLabel {background:transparent;color:#213747;}
 QLabel#title {font-weight:700;font-size:22px;}
 QLabel#section {font-weight:600;font-size:16px;}
@@ -392,7 +446,12 @@ QPushButton#icon:hover {background:#e8f1f3;}
 QPushButton#icon:checked {background:#aef1df;}
 QPushButton#primary {color:white;background:#007f75;border:none;padding:8px;font-weight:600;}
 QPushButton#primary:hover {background:#00685e;}
-QPushButton:disabled,QPushButton#primary:disabled {color:#8b9ca5;background:#eff3f5;}
+QDialogButtonBox QPushButton[shotPrimary] {padding:3px 10px;border-radius:8px;}
+QDialogButtonBox QPushButton[shotPrimary="true"] {background:#007f75;border-color:#007f75;color:white;font-weight:600;}
+QDialogButtonBox QPushButton[shotPrimary="true"]:hover {background:#00685e;border-color:#00685e;}
+QDialogButtonBox QPushButton[shotPrimary="true"]:pressed {background:#00574f;border-color:#00574f;}
+QDialogButtonBox QPushButton[shotPrimary]:focus {border-color:#46bfaf;}
+QPushButton:disabled,QPushButton#primary:disabled,QDialogButtonBox QPushButton[shotPrimary]:disabled {color:#8b9ca5;background:#eff3f5;border-color:#dae3e8;}
 QMenu {color:#213747;background:white;border:1px solid #d5e2e6;padding:6px;border-radius:10px;}
 QMenu::item {padding:8px 24px 8px 12px;border-radius:6px;}
 QMenu::item:selected {background:#d9f5ee;color:#075950;}

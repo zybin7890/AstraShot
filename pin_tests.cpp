@@ -4,13 +4,17 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFontDatabase>
 #include <QImage>
+#include <QInputDialog>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSlider>
@@ -66,6 +70,81 @@ private slots:
         QCOMPARE ( wordAt ( words, { 67, 20 } ), -1 );
         QCOMPARE ( wordAt ( words, { 67, 20 }, 4 ), 1 );
         QCOMPARE ( wordAt ( words, { 67, 26 }, 4 ), 3 );
+    }
+    void renameActions ()
+    {
+        QImage image ( 260, 130, QImage::Format_RGB32 );
+        image.fill ( Qt::white );
+        PinWindow pin ( image );
+        pin.setCaption ( "初始名称" );
+        pin.show ();
+        for ( int step = 0; step < 3; ++step )
+        {
+            bool seen = false;
+            QTimer::singleShot (
+                0,
+                &pin,
+                [ & ]
+                {
+                    auto* dialog = qobject_cast<QDialog*> ( QApplication::activeModalWidget () );
+                    QVERIFY ( dialog );
+                    auto cleanup = qScopeGuard (
+                        [ dialog ]
+                        {
+                            if ( dialog->isVisible () )
+                                dialog->reject ();
+                        }
+                    );
+                    QVERIFY ( qobject_cast<QInputDialog*> ( dialog ) );
+                    seen        = true;
+                    auto* field = dialog->findChild<QLineEdit*> ();
+                    auto* row   = dialog->findChild<QDialogButtonBox*> ();
+                    QVERIFY ( field && row );
+                    auto* ok     = row->button ( QDialogButtonBox::Ok );
+                    auto* cancel = row->button ( QDialogButtonBox::Cancel );
+                    QVERIFY ( ok && cancel );
+                    QVERIFY ( field->width () >= 336 );
+                    QCOMPARE ( field->text (), pin.caption () );
+                    QCOMPARE ( ok->text (), QStringLiteral ( "重命名" ) );
+                    QCOMPARE ( cancel->text (), QStringLiteral ( "取消" ) );
+                    QCOMPARE ( ok->height (), 32 );
+                    QCOMPARE ( ok->size (), cancel->size () );
+                    QCOMPARE ( ok->palette ().buttonText ().color (), QColor ( "#ffffff" ) );
+                    QCOMPARE ( cancel->palette ().buttonText ().color (), QColor ( "#193647" ) );
+                    QCOMPARE (
+                        ok->icon ().pixmap ( 17 ).toImage (),
+                        glyph ( Check, "#ffffff" ).pixmap ( 17 ).toImage ()
+                    );
+                    QCOMPARE (
+                        cancel->icon ().pixmap ( 17 ).toImage (),
+                        glyph ( Close, "#193647" ).pixmap ( 17 ).toImage ()
+                    );
+                    if ( !step )
+                        capture ( *dialog, "pin-name" );
+                    field->setText ( step == 2 ? "" : "  临时贴图  " );
+                    if ( step == 2 )
+                        QTest::keyClick ( field, Qt::Key_Return );
+                    else
+                        QTest::mouseClick ( step ? ok : cancel, Qt::LeftButton );
+                }
+            );
+            QTest::keyClick ( &pin, Qt::Key_F2 );
+            QVERIFY ( seen );
+            QCOMPARE ( pin.caption (), QString ( step == 0 ? "初始名称" : step == 1 ? "临时贴图" : "" ) );
+        }
+    }
+    void standardActions ()
+    {
+        QMessageBox box ( QMessageBox::Question, "确认", "是否继续？", QMessageBox::Yes | QMessageBox::No );
+        box.show ();
+        auto* yes = box.button ( QMessageBox::Yes );
+        auto* no  = box.button ( QMessageBox::No );
+        QVERIFY ( yes && no );
+        QCOMPARE ( yes->text (), QStringLiteral ( "是(&Y)" ) );
+        QCOMPARE ( no->text (), QStringLiteral ( "否(&N)" ) );
+        QVERIFY ( !yes->icon ().isNull () && !no->icon ().isNull () );
+        QTest::mouseClick ( no, Qt::LeftButton );
+        QCOMPARE ( box.clickedButton (), no );
     }
     void cardAndRotation ()
     {
