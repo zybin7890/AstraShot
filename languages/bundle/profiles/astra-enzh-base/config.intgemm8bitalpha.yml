@@ -1,0 +1,18 @@
+relative-paths: true
+models:
+  - model.enzh.intgemm.alphas.bin
+vocabs:
+  - srcvocab.enzh.spm
+  - trgvocab.enzh.spm
+shortlist:
+  - lex.50.50.enzh.s2t.bin
+  - false
+beam-size: 1
+normalize: 1.0
+word-penalty: 0
+mini-batch: 16
+maxi-batch: 100
+maxi-batch-sort: src
+workspace: 224
+max-length-factor: 2.5
+gemm-precision: int8shiftAlphaAll

@@ -1,0 +1,14 @@
+{
+  "modelName": "Chinese-English base",
+  "shortName": "zh-en-base",
+  "type": "base",
+  "src": "Chinese",
+  "trg": "English",
+  "srcTags": {
+    "zh": "Chinese"
+  },
+  "trgTag": "en",
+  "repository": "Mozilla",
+  "version": 2,
+  "API": 1
+}

@@ -1,0 +1,5 @@
+* text eol=lf
+LICENSE -text
+profiles/** -text
+provenance/*.json -text
+third-party/** -text

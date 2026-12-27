@@ -1,0 +1,39 @@
+AstraShot optional English / Simplified Chinese language data
+
+Mozilla model files and metadata
+--------------------------------
+Files: usr/share/astrashot/languages/translateLocally/astra-*-base/*.bin
+       usr/share/astrashot/languages/translateLocally/astra-*-base/*.spm
+       provenance/enzh.json and provenance/zhen.json
+Attribution: Mozilla Firefox Translations project and upstream contributors
+License: Mozilla Public License, version 2.0 (MPL-2.0)
+License text: third-party/MPL-2.0.txt
+Source and license at the pinned upstream revision:
+https://github.com/mozilla/firefox-translations-models/tree/e7957fc407441a5e3e35bbcbf9d60d9b35764618
+https://github.com/mozilla/firefox-translations-models/tree/e7957fc407441a5e3e35bbcbf9d60d9b35764618/models/base/enzh
+https://github.com/mozilla/firefox-translations-models/tree/e7957fc407441a5e3e35bbcbf9d60d9b35764618/models/base/zhen
+
+The seven model, vocabulary and shortlist files are supplied unmodified in
+the form provided through Mozilla Remote Settings. The upstream directories
+above contain the corresponding compressed files and their metadata.
+See provenance/models.tsv for the original HTTPS download locations, record
+identifiers, sizes and SHA-256 values, and models.sha256 for local checks.
+The source form of this material is available under MPL-2.0. Its terms
+continue to apply independently of AstraShot's license. No non-commercial or
+language-specific restriction from AstraShot applies to Mozilla's files.
+
+AstraShot packaging and profiles
+---------------------------------
+Files: build.sh, documentation and original profile files model_info.json and
+       config.intgemm8bitalpha.yml in each model directory
+Copyright (c) 2026 zybin7890 and contributors
+License: LicenseRef-MIT-NC-No-Rust
+Full terms: LICENSE
+
+External engine (not included)
+------------------------------
+translateLocally is an optional, separately distributed program.
+Copyright (c) 2021 Nikolay Bogoychev, University of Edinburgh.
+Upstream project license: MIT, see third-party/translateLocally-LICENCE.md
+https://github.com/XapaJIaMnu/translateLocally/blob/8e31cffc9a58372e4262332d8d0ffbc3201b711f/LICENCE.md
+Third-party dependencies in the external program retain their own licenses.
