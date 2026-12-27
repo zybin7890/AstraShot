@@ -1001,7 +1001,8 @@ bool Recorder::startInput ( QString& error )
         input->stop ();
         return false;
     }
-    listening = true;
+    inputLeadInNs = 0;
+    listening     = true;
     return true;
 }
 void Recorder::stopInput ()
@@ -1031,13 +1032,18 @@ void Recorder::pollInput ()
             return stop ();
         }
         if ( !input->awaitingSamples () )
+        {
+            // startSegment restarts the clip clock. Keep the input clock
+            // monotonic for the device's packet timeout and the final read.
+            inputLeadInNs = segment;
             startSegment ();
+        }
         return;
     }
     if ( elapsed + segment >= limit )
         return stop ();
     QString    error;
-    const auto data = input->read ( segment, error );
+    const auto data = input->read ( inputLeadInNs + segment, error );
     if ( !error.isEmpty () || !video->appendAudio ( data, elapsed + segment, error ) )
     {
         warning = error;
@@ -1115,7 +1121,7 @@ void Recorder::freeze ()
     if ( listening && warning.isEmpty () )
     {
         QString    error;
-        const auto tail = input->read ( segment, error );
+        const auto tail = input->read ( inputLeadInNs + segment, error );
         if ( !error.isEmpty () || !video->appendAudio ( tail, elapsed, error ) )
             warning = error;
     }

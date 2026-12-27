@@ -26,7 +26,8 @@ class Signal final : public RecordingAudio
     quint32 random  = 0x713962af;
 
 public:
-    Source selected = Source::Silent;
+    Source selected    = Source::Silent;
+    qint64 maxBackstep = 0;
     bool   active = false, failStart = false, failRead = false, hold = false;
     int    starts = 0, stops = 0, reads = 0, invalid = 0;
     bool   start ( Source s, QString& error ) override
@@ -61,6 +62,11 @@ public:
         if ( hold )
             return {};
         const auto end = ns * 48000 / 1000000000LL;
+        if ( end < samples )
+        {
+            maxBackstep = qMax ( maxBackstep, samples - end );
+            return {};
+        }
         QByteArray data ( ( end - samples ) * 4, '\0' );
         const int  side = ( selected == Source::System ? 0 : 1 ) ^ ( starts == 2 );
         for ( auto i = samples; i < end; ++i )
@@ -216,6 +222,84 @@ private slots:
         QCOMPARE ( probe->stops, 2 );
         QCOMPARE ( probe->invalid, 0 );
         QCOMPARE ( frames, atPause );
+    }
+    void delayedReconnect ()
+    {
+        auto     fake   = std::make_unique<Signal> ();
+        auto*    probe  = fake.get ();
+        int      frames = 0;
+        Recorder panel (
+            {},
+            {},
+            [ & ]
+            {
+                ++frames;
+                return picture ( probe->starts == 2 );
+            },
+            std::move ( fake )
+        );
+        panel.setAttribute ( Qt::WA_DeleteOnClose, false );
+        panel.show ();
+        auto* source = panel.findChild<QComboBox*> ( "videoAudio" );
+        auto* delay  = panel.findChild<QComboBox*> ( "videoDelay" );
+        auto* start  = buttonNamed ( panel, "选择画面" );
+        QVERIFY ( source && delay && start );
+        source->setCurrentIndex ( 2 );
+        delay->setCurrentIndex ( delay->findData ( 0 ) );
+        start->click ();
+        QSignalSpy ready ( &panel, &Recorder::fileReady );
+        double     upper = 0, lower = 0;
+        for ( int i = 0; i < 2; ++i )
+        {
+            const auto before = frames;
+            probe->hold       = true;
+            start->click ();
+            waitFor ( 180 );
+            QCOMPARE ( frames, before );
+            QVERIFY ( probe->active );
+            QElapsedTimer interval;
+            interval.start ();
+            probe->hold = false;
+            QTRY_VERIFY_WITH_TIMEOUT ( frames > before, 1000 );
+            const auto firstFrame = interval.nsecsElapsed ();
+            waitFor ( 260 );
+            auto* pause = buttonNamed ( panel, "暂停" );
+            QVERIFY ( pause );
+            lower += ( interval.nsecsElapsed () - firstFrame ) / 1.e9;
+            pause->click ();
+            upper += interval.nsecsElapsed () / 1.e9;
+            QVERIFY ( !probe->active );
+            start = buttonNamed ( panel, "继续" );
+            QVERIFY ( start );
+        }
+
+        // A failed third connection must finish the two previous segments
+        // without recording any of the wait or leaving the input open.
+        const auto atPause = frames;
+        probe->hold        = true;
+        start->click ();
+        waitFor ( 120 );
+        probe->failRead = true;
+        QTRY_COMPARE_WITH_TIMEOUT ( ready.count (), 1, 12000 );
+        QCOMPARE ( frames, atPause );
+        QCOMPARE ( probe->starts, 3 );
+        QCOMPARE ( probe->stops, 3 );
+        QCOMPARE ( probe->invalid, 0 );
+        QCOMPARE ( source->currentIndex (), 0 );
+        QVERIFY ( !probe->active );
+        view ( panel, "reconnect-failed" );
+        const auto file = QDir::current ().absoluteFilePath ( "reconnected.mp4" );
+        QString    error;
+        QVERIFY2 ( panel.saveTo ( file, error ), qPrintable ( error ) );
+        const auto media = tracks ( file );
+        qInfo () << "max input clock reversal (ms)" << probe->maxBackstep / 48. << "active interval (s)" << lower
+                 << upper << media;
+        QCOMPARE ( probe->maxBackstep, 0 );
+        QCOMPARE ( media.size (), 2 );
+        const double duration = media[ 0 ].toObject ()[ "duration" ].toString ().toDouble ();
+        QVERIFY ( duration >= lower && duration <= upper + 1. / 20. );
+        QCOMPARE ( media[ 1 ].toObject ()[ "codec_name" ].toString (), QString ( "aac" ) );
+        QVERIFY ( qAbs ( media[ 1 ].toObject ()[ "duration" ].toString ().toDouble () - duration ) <= 1024. / 48000 );
     }
     void explicitChoice_data ()
     {

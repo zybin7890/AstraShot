@@ -60,6 +60,7 @@ public:
     {
         return false;
     }
+    // Elapsed time since this input was opened, including device setup.
     virtual QByteArray read ( qint64 segmentNs, QString& error ) = 0;
     virtual void       stop ()                                   = 0;
 };
@@ -108,7 +109,8 @@ private:
     Source                          selected = Source::Silent;
     std::unique_ptr<RecordingAudio> input;
     QTimer                          soundTimer;
-    bool                            listening = false;
+    qint64                          inputLeadInNs = 0;
+    bool                            listening     = false;
     bool                            startInput ( QString& error );
     void                            startSegment ();
     void                            stopInput ();
