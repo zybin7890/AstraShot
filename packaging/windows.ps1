@@ -25,8 +25,14 @@ function Copy-ShotFile([string]$file,[string]$relative='') {
     Copy-Item -LiteralPath $file -Destination $folder
 }
 Copy-ShotFile $exe.FullName
-foreach($lib in 'Core','Gui','Widgets','DBus','Svg'){
+foreach($lib in 'Core','Gui','Widgets','DBus','Svg','PrintSupport','Multimedia','Network'){
     Copy-ShotFile "$Qt\bin\Qt6$lib.dll"
+}
+Copy-ShotFile "$Qt\plugins\multimedia\ffmpegmediaplugin.dll" 'multimedia'
+foreach($lib in 'avcodec','avformat','avutil','swresample','swscale'){
+    $binary=Get-ChildItem -LiteralPath "$Qt\bin" -Filter "$lib-*.dll" -File
+    if($binary.Count -ne 1){throw "Expected one $lib runtime DLL in $Qt\bin"}
+    Copy-ShotFile $binary.FullName
 }
 foreach($dll in 'libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll'){
     Copy-ShotFile "$compiler\$dll"

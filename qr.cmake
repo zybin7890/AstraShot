@@ -14,7 +14,6 @@ block(SCOPE_FOR VARIABLES)
         set(ZXING_ENABLE_${other} OFF)
     endforeach()
     if(ASTRASHOT_ZXING_LIBRARY)
-        # Reuse an identically configured local build with its generated Version.h.
         get_filename_component(zxing_generated "${ASTRASHOT_ZXING_LIBRARY}" DIRECTORY)
         if(NOT EXISTS "${FETCHCONTENT_SOURCE_DIR_SHOT_ZXING}/core/src/ReadBarcode.h"
            OR NOT EXISTS "${zxing_generated}/Version.h")
@@ -31,18 +30,19 @@ block(SCOPE_FOR VARIABLES)
             URL_HASH SHA256=0eedf11b78ec465538c5b168b27fcfcdf702cf6b554e054c8127ceeb7f97f503
             SOURCE_SUBDIR core
         )
-        # MinGW GCC 16 emits unresolvable std::string C4 constructors with
-        # ZXing's per-file -Os overrides. Keep the regular Release flags here.
         if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16)
             set(COMPILER_KNOWS_Os FALSE)
         endif()
-        # The Qt numeric compatibility pre-include is only for the application.
         get_directory_property(shot_flags COMPILE_OPTIONS)
         set_property(DIRECTORY PROPERTY COMPILE_OPTIONS "")
         FetchContent_MakeAvailable(shot_zxing)
+        if(MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+            # Keep diagnostic file names without publishing the local build path.
+            target_compile_options(ZXing PRIVATE "-ffile-prefix-map=${shot_zxing_SOURCE_DIR}=zxing-cpp")
+        endif()
         set_property(DIRECTORY PROPERTY COMPILE_OPTIONS "${shot_flags}")
         set_property(DIRECTORY "${shot_zxing_SOURCE_DIR}/core" PROPERTY EXCLUDE_FROM_ALL TRUE)
     endif()
-    target_sources(shot_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/qrcode.h" "${CMAKE_CURRENT_LIST_DIR}/qrcode.cpp")
+    target_sources(shot_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src/ocr/qrcode.h" "${CMAKE_CURRENT_LIST_DIR}/src/ocr/qrcode.cpp")
     target_link_libraries(shot_core PRIVATE ZXing::ZXing)
 endblock()
