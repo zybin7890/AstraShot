@@ -406,7 +406,11 @@ private slots:
                     {
                         auto edit = d->findChild<QLineEdit*> ( "fileNameEdit" );
                         QVERIFY ( edit );
-                        edit->setText ( file );
+                        // An offscreen dialog can keep the existing file selected even after a text edit.
+                        edit->clearFocus ();
+                        d->selectFile ( d->directory ().filePath ( file ) );
+                        QCOMPARE ( edit->text (), file );
+                        QCOMPARE ( QFileInfo ( d->selectedFiles ().value ( 0 ) ).fileName (), file );
                     }
                     auto dialogButtons = d->findChild<QDialogButtonBox*> ();
                     QVERIFY ( dialogButtons );

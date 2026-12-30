@@ -163,7 +163,7 @@ QList<Portrait> portraits ( const QImage& image, const QList<QrCode>& codes, con
             continue;
         // Dense Chinese characters can be as square as a small avatar. Reject
         // components made mostly of thin strokes before erasing them for OCR.
-        const int radius = qMax ( 2, qMin ( a, b ) / 14 );
+        const int radius = qMax ( 2, qRound ( qMin ( a, b ) / 12.0 ) );
         int       solid  = 0;
         for ( int y = top + radius; y <= bottom - radius; ++y )
         {
@@ -268,6 +268,50 @@ QList<Line> linesFrom ( const QByteArray& xml, const QTransform& toSource, QRect
     }
     flush ();
     return lines;
+}
+
+// Sparse OCR can report a field label while dropping a short value after it.
+// Only use ink on that row when the separator is visible and the value is
+// otherwise unaccounted for. Do not send guessed text to the editor.
+QRect unreadName ( const QImage& gray, const Line& label )
+{
+    const auto row = label.bounds;
+    const int  h   = row.height ();
+    if ( gray.isNull () || h < 6 || h > 256 )
+        return {};
+    const auto band      = row.adjusted ( 0, -h / 8, 16 * h, h / 8 ).intersected ( gray.rect () );
+    bool       separator = label.text.endsWith ( ':' ) || label.text.endsWith ( '=' );
+    bool       dots      = false;
+    QRect      ink;
+    for ( int x = row.right () + 1; x <= band.right (); ++x )
+    {
+        if ( ink.isEmpty () && x - row.right () > h * 2 )
+            break;
+        int  runs = 0;
+        bool dark = false;
+        for ( int y = band.top (); y <= band.bottom (); ++y )
+        {
+            const bool on = gray.constScanLine ( y )[ x ] < 128;
+            if ( on )
+            {
+                ink |= QRect ( x, y, 1, 1 );
+                runs += !dark;
+            }
+            dark = on;
+        }
+        if ( runs )
+            dots |= runs == 2;
+        else if ( !ink.isEmpty () && !separator )
+        {
+            if ( !dots || ink.width () * 3 > h || ink.height () * 2 < h || ink.height () > h )
+                return {};
+            separator = true;
+            ink       = {};
+        }
+        else if ( !ink.isEmpty () && x - ink.right () > h / 2 )
+            break;
+    }
+    return separator && ink.width () >= h / 2 && ink.height () >= h / 2 ? ink : QRect ();
 }
 
 void detectText ( const Line& line, bool byAvatar, Targets& output )
@@ -409,6 +453,7 @@ Result scan ( QImage image, const QString& engine, const QString& language, cons
     if ( stop->load () )
         return {};
     QList<Line> lines;
+    QImage      textImage;
     if ( engine.isEmpty () )
         output.result.warning = "未找到文字识别组件，无法自动识别文字。";
     else
@@ -445,6 +490,7 @@ Result scan ( QImage image, const QString& engine, const QString& language, cons
             for ( const auto& avatar : avatars )
                 p.fillRect ( avatar.rect, Qt::white );
         }
+        textImage = gray;
         if ( gray.width () < 1000 && gray.height () < 1200 )
             gray = gray.scaled ( gray.size () * 2, Qt::IgnoreAspectRatio, Qt::SmoothTransformation );
         const auto map = QTransform::fromScale (
@@ -530,15 +576,39 @@ Result scan ( QImage image, const QString& engine, const QString& language, cons
         R"((?:昵称|用户名|姓名|联系人|微信号|\b(?:display ?name|nick(?:name)?|user(?:name)?|name))\s*[:=]?$)",
         QRegularExpression::CaseInsensitiveOption
     );
-    for ( int i = 1; i < lines.size (); ++i )
+    for ( int i = 0; i < lines.size (); ++i )
     {
-        const auto& previous = lines[ i - 1 ];
-        const auto& next     = lines[ i ].bounds;
-        const int   gap      = next.left () - previous.bounds.right ();
-        if ( gap >= 0 && gap <= next.height () * 2
-             && qAbs ( previous.bounds.center ().y () - next.center ().y () ) <= next.height () / 2
-             && label.match ( previous.text ).hasMatch () )
-            names[ i ] = true;
+        const auto& field = lines[ i ];
+        if ( !label.match ( field.text ).hasMatch () )
+            continue;
+        if ( i + 1 < lines.size () )
+        {
+            const auto& next = lines[ i + 1 ].bounds;
+            const int   gap  = next.left () - field.bounds.right ();
+            if ( gap >= 0 && gap <= next.height () * 2
+                 && qAbs ( field.bounds.center ().y () - next.center ().y () ) <= next.height () / 2 )
+            {
+                names[ i + 1 ] = true;
+                continue;
+            }
+        }
+        const auto area = unreadName ( textImage, field );
+        if ( area.isEmpty ()
+             || std::any_of (
+                 lines.cbegin (),
+                 lines.cend (),
+                 [ & ] ( const Line& l )
+                 {
+                     return area.intersects ( l.bounds );
+                 }
+             ) )
+            continue;
+        output.add (
+            area,
+            PrivacyKind::Nickname,
+            QStringLiteral ( "/unread/%1" ).arg ( i ),
+            qBound ( 2, area.height () / 6, 8 )
+        );
     }
     for ( int i = 0; i < lines.size (); ++i )
         detectText ( lines[ i ], names[ i ], output );

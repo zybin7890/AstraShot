@@ -2187,10 +2187,13 @@ private slots:
         fill = QColor ( "#25b951" );
         active.invalidate ();
         pause->click ();
-        // A partial frame held at pause can cover the first resumed interval.
         if ( !active.isValid () )
             active.start ();
-        run ( runningMs - 390 );
+        // A delayed first timer after resuming must not extend the pre-pause frame.
+        const int stall = fps == 60 ? 125 : 0;
+        if ( stall )
+            QTest::qSleep ( stall );
+        run ( runningMs - 390 - stall );
         // Deliberately block the GUI once. The final intervals must be
         // included even when Stop arrives before the next timer callback.
         QTest::qSleep ( 125 );
@@ -2275,6 +2278,7 @@ private slots:
                 ++reds;
             }
         }
+        qInfo () << "pause seconds" << first / 1.e9 << "decoded transition" << reds / double ( fps );
         QVERIFY ( qAbs ( reds / double ( fps ) - first / 1.e9 ) < 1. / fps + 0.045 );
         QVERIFY ( reds < frames - 2 );
     }

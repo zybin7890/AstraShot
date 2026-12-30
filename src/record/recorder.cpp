@@ -610,7 +610,15 @@ Recorder::Recorder ( QRect crop, QSize source, FrameSource provider, std::unique
     controls->addWidget ( secondary );
     controls->addWidget ( primary );
     layout->addLayout ( controls );
-    connect ( &timer, &QTimer::timeout, this, &Recorder::process );
+    connect (
+        &timer,
+        &QTimer::timeout,
+        this,
+        [ this ]
+        {
+            process ();
+        }
+    );
     timer.setTimerType ( Qt::PreciseTimer );
     new QShortcut (
         QKeySequence ( "Ctrl+Return" ),
@@ -1138,6 +1146,7 @@ void Recorder::releaseSource ()
 void Recorder::cleanup ()
 {
     timer.stop ();
+    resumeFrame = {};
     stopInput ();
     if ( !synthetic )
         input.reset ();
@@ -1245,7 +1254,7 @@ void Recorder::startSegment ()
     if ( directSelection && !elapsed )
         placeToolbar ();
     clock.start ();
-    process ();
+    process ( elapsed > 0 );
 }
 QString Recorder::soundLabel () const
 {
@@ -1381,7 +1390,14 @@ void Recorder::displayTime ( qint64 ns )
     setWindowTitle ( "正在录制   " + stamp + " · AstraShot" );
     emit statusChanged ( "正在录制  " + stamp + "  " + soundLabel () );
 }
-void Recorder::process ()
+bool Recorder::submitResumeFrame ( int through, QString& error )
+{
+    if ( resumeFrame.isNull () || through <= video->count () )
+        return true;
+    const auto first = std::move ( resumeFrame );
+    return video->push ( first, error );
+}
+void Recorder::process ( bool resuming )
 {
     if ( stage == Countdown )
     {
@@ -1407,16 +1423,18 @@ void Recorder::process ()
         warning = "编码速度不足，已提前结束并保留当前片段。可降低帧率或长边上限。";
         return stop ();
     }
-    if ( due > video->count () )
+    QString error;
+    if ( !submitResumeFrame ( due, error ) )
+        return reset ( error );
+    if ( due > video->count () || resuming )
     {
         if ( !video->writable () )
             video->holdUntil ( due );
         else
         {
-            QString error;
-            auto    frame = synthetic     ? synthetic ()
-                          : captureRegion ? stream->nextRegion ( region, frameSize, error )
-                                          : stream->next ( error );
+            auto frame = synthetic     ? synthetic ()
+                       : captureRegion ? stream->nextRegion ( region, frameSize, error )
+                                       : stream->next ( error );
             if ( !error.isEmpty () || frame.size () != ( captureRegion ? region.size () : frameSize ) )
             {
                 warning = error.isEmpty () ? "画面尺寸发生变化，已结束本段。" : error;
@@ -1426,7 +1444,12 @@ void Recorder::process ()
                     reset ( warning );
                 return;
             }
-            if ( !video->pushAt ( frame, due, error ) )
+            // A partial interval was already written by freeze(). Sample now so a late
+            // timer cannot carry the pre-pause image into the next interval. Repeated
+            // pause/resume within one slot must not extend the video or its audio.
+            if ( due == video->count () )
+                resumeFrame = std::move ( frame );
+            else if ( !video->pushAt ( frame, due, error ) )
                 return reset ( error );
         }
     }
@@ -1462,7 +1485,12 @@ void Recorder::freeze ()
     const int ceiling = video->count () + qMax ( 0, 2 * fps - video->backlog () );
     if ( target > ceiling && warning.isEmpty () )
         warning = "录制中断时间过长，已保留中断前的片段。";
-    video->holdUntil ( qMin ( target, ceiling ) );
+    const int end = qMin ( target, ceiling );
+    QString   error;
+    if ( !submitResumeFrame ( end, error ) && warning.isEmpty () )
+        warning = error;
+    resumeFrame = {};
+    video->holdUntil ( end );
 }
 void Recorder::pause ()
 {

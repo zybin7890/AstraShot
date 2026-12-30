@@ -135,6 +135,8 @@ private:
     int                             captureFps = 30;
     void                            displayTime ( qint64 ns );
     void                            freeze ();
+    bool                            submitResumeFrame ( int through, QString& error );
+    QImage                          resumeFrame;
     QPushButton *                   primary, *secondary, *cancel, *all;
     FrameSource                     synthetic;
     ScreenStream*                   stream        = nullptr;
@@ -154,7 +156,7 @@ private:
     void    releaseSource ();
     void    reset ( QString message = {} );
     void    begin ();
-    void    process ();
+    void    process ( bool resuming = false );
     void    pause ();
     void    action ();
     void    save ();

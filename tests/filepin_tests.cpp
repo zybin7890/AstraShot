@@ -91,7 +91,11 @@ class FilePins final : public QObject
                         continue;
                     found = action->isEnabled () == enabled;
                     if ( enabled && action->isEnabled () )
-                        QTest::mouseClick ( popup, Qt::LeftButton, {}, popup->actionGeometry ( action ).center () );
+                    {
+                        const auto point = popup->actionGeometry ( action ).center ();
+                        QTest::mouseMove ( popup, point );
+                        QTest::mouseClick ( popup, Qt::LeftButton, {}, point );
+                    }
                     else
                         popup->close ();
                     return;
@@ -99,8 +103,10 @@ class FilePins final : public QObject
                 popup->close ();
             }
         );
+        const QPoint origin ( 45, 32 + row * 46 );
+        QTest::mouseMove ( pin, origin );
         task.start ( 40 );
-        QTest::mouseClick ( pin, Qt::RightButton, {}, QPoint ( 45, 32 + row * 46 ) );
+        QTest::mouseClick ( pin, Qt::RightButton, {}, origin );
         QVERIFY2 ( found, qPrintable ( caption ) );
     }
 
