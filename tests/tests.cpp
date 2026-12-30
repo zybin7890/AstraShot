@@ -2106,6 +2106,78 @@ private slots:
             QVERIFY ( uchar ( pixels[ i * 3 + channel ] ) > 210 );
         }
     }
+    void resumeWhileEncoderFull ()
+    {
+        if ( VideoEncoder::executable ().isEmpty () )
+            QSKIP ( "FFmpeg required" );
+        const auto oldRate = PixProfile::values ().value ( "PixMovie.record.fps" );
+        PixProfile::setValue ( "PixMovie.record.fps", 60, false );
+        QImage frame ( 1280, 720, QImage::Format_RGB32 );
+        frame.fill ( QColor ( "#da3124" ) );
+        int      reads = 0;
+        Recorder panel (
+            frame.rect (),
+            frame.size (),
+            [ & ]
+            {
+                ++reads;
+                return frame;
+            }
+        );
+        PixProfile::setValue ( "PixMovie.record.fps", oldRate, false );
+        panel.setAttribute ( Qt::WA_DeleteOnClose, false );
+        QSignalSpy ready ( &panel, &Recorder::fileReady );
+        panel.startSelection ();
+        QVERIFY ( panel.isRecording () );
+        auto* video = panel.findChild<VideoEncoder*> ();
+        QVERIFY ( video && video->rate () == 60 );
+
+        // Without processing pipe notifications, fill the real encoder and
+        // hold the last few frames. No timer can run after resuming either.
+        QString error;
+        while ( video->writable () && video->count () < 60 )
+            QVERIFY2 ( video->push ( frame, error ), qPrintable ( error ) );
+        QVERIFY ( !video->writable () );
+        QTest::qSleep ( ( video->count () + 2 ) * 1000 / video->rate () );
+        auto* pause = findButton ( panel, "暂停" );
+        QVERIFY ( pause );
+        pause->click ();
+        QCOMPARE ( pause->text (), QStringLiteral ( "继续" ) );
+        const int boundary = video->count ();
+        const int before   = reads;
+        frame.fill ( QColor ( "#25b951" ) );
+        pause->click ();
+        QTest::qSleep ( 125 );
+        panel.stop ();
+        const int frames = video->count ();
+        QVERIFY ( frames > boundary + 4 );
+        QCOMPARE ( reads, before + 1 );
+        QTRY_COMPARE_WITH_TIMEOUT ( ready.count (), 1, 15000 );
+        QProcess decode;
+        decode.start (
+            VideoEncoder::executable (),
+            { "-v",
+                "error",
+                "-i",
+                video->playbackFile (),
+                "-vf",
+                "scale=1:1:flags=area",
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "pipe:1" }
+        );
+        QVERIFY ( decode.waitForFinished ( 15000 ) );
+        QCOMPARE ( decode.exitCode (), 0 );
+        const auto pixels = decode.readAllStandardOutput ();
+        QCOMPARE ( pixels.size (), frames * 3 );
+        for ( int i = 0; i < frames; ++i )
+        {
+            const int red = uchar ( pixels[ i * 3 ] ), green = uchar ( pixels[ i * 3 + 1 ] );
+            QVERIFY ( i < boundary ? red > 170 && green < 82 : red < 90 && green > 145 );
+        }
+    }
     void recordingRates_data ()
     {
         QTest::addColumn<int> ( "fps" );

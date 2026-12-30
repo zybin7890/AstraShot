@@ -23,6 +23,7 @@ public:
     bool         start ( QRect source, Format type, QString& error, int frameRate, int longestEdge );
     static QSize scaledSize ( QSize source, int longestEdge );
     bool         push ( const QImage& frame, QString& error );
+    bool         pushResume ( const QImage& frame, QString& error );
     bool         pushAt ( const QImage& frame, int target, QString& error );
     void         holdUntil ( int target );
     int          backlog () const

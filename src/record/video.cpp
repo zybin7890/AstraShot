@@ -272,6 +272,28 @@ bool VideoEncoder::push ( const QImage& frame, QString& error )
 {
     return pushAt ( frame, frames + 1, error );
 }
+bool VideoEncoder::pushResume ( const QImage& frame, QString& error )
+{
+    // A busy encoder must not carry the old picture across a resume. Keep the
+    // queue bounded by merging the shortest unwritten interior run into its
+    // predecessor. The head may be partly written. Preserve the tail if possible.
+    if ( !finished && !stopped && queue.size () >= maxQueue && queue.size () >= 2 && frame.rect ().contains ( crop ) )
+    {
+        auto span = [ this ] ( int i )
+        {
+            return queue.at ( i ).through - queue.at ( i - 1 ).through;
+        };
+        int merge = 1;
+        for ( int i = 2; i + 1 < queue.size (); ++i )
+            if ( span ( i ) < span ( merge ) )
+                merge = i;
+        queue[ merge - 1 ].through = queue.at ( merge ).through;
+        queue.removeAt ( merge );
+        previous = queue.constLast ().image;
+        ++repeated;
+    }
+    return push ( frame, error );
+}
 bool VideoEncoder::pushAt ( const QImage& frame, int target, QString& error )
 {
     if ( !writable () || target <= frames )

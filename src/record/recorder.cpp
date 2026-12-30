@@ -1395,7 +1395,7 @@ bool Recorder::submitResumeFrame ( int through, QString& error )
     if ( resumeFrame.isNull () || through <= video->count () )
         return true;
     const auto first = std::move ( resumeFrame );
-    return video->push ( first, error );
+    return video->pushResume ( first, error );
 }
 void Recorder::process ( bool resuming )
 {
@@ -1428,7 +1428,7 @@ void Recorder::process ( bool resuming )
         return reset ( error );
     if ( due > video->count () || resuming )
     {
-        if ( !video->writable () )
+        if ( !resuming && !video->writable () )
             video->holdUntil ( due );
         else
         {
@@ -1447,8 +1447,12 @@ void Recorder::process ( bool resuming )
             // A partial interval was already written by freeze(). Sample now so a late
             // timer cannot carry the pre-pause image into the next interval. Repeated
             // pause/resume within one slot must not extend the video or its audio.
-            if ( due == video->count () )
+            if ( resuming )
+            {
                 resumeFrame = std::move ( frame );
+                if ( !submitResumeFrame ( due, error ) )
+                    return reset ( error );
+            }
             else if ( !video->pushAt ( frame, due, error ) )
                 return reset ( error );
         }
