@@ -150,7 +150,9 @@ Element describe ( LONG role, const QString& tag )
         return { {}, "菜单项", Element::Control };
     if ( role == ROLE_SYSTEM_LISTITEM || tag == "li" )
         return { {}, "列表项" };
-    if ( role == ROLE_SYSTEM_CELL || tag == "td" || tag == "th" )
+    if ( role == ROLE_SYSTEM_COLUMNHEADER || role == ROLE_SYSTEM_ROWHEADER || tag == "th" )
+        return { {}, "表头", Element::Control };
+    if ( role == ROLE_SYSTEM_CELL || tag == "td" )
         return { {}, "单元格" };
     if ( role == ROLE_SYSTEM_STATICTEXT || tag == "p" || tag == "label" )
         return { {}, "文本", Element::Text };

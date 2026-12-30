@@ -285,6 +285,30 @@ private slots:
         QCOMPARE ( button.refs + label.refs + section.refs + doc.refs, 4UL );
     }
 
+    void tableHeader ()
+    {
+        Node doc ( ROLE_SYSTEM_DOCUMENT, viewport );
+        Node section ( ROLE_SYSTEM_GROUPING, { -950, -50, 600, 370 }, &doc );
+        section.tag = L"SECTION";
+        Node header ( ROLE_SYSTEM_COLUMNHEADER, { -937, 3, 122, 33 }, &section );
+        Node label ( ROLE_SYSTEM_STATICTEXT, { -923, 9, 70, 18 }, &header );
+        for ( auto role : { ROLE_SYSTEM_COLUMNHEADER, ROLE_SYSTEM_ROWHEADER, ROLE_SYSTEM_GROUPING } )
+        {
+            header.role = role;
+            header.tag  = L"TH";
+            for ( auto* target : { &header, &label } )
+            {
+                doc.hit           = target;
+                const auto result = read ( doc );
+                QCOMPARE ( result.size (), 2 );
+                QCOMPARE ( result[ 0 ].roleLabel, "表头" );
+                QCOMPARE ( result[ 0 ].rect, header.rect.translated ( -origin ) );
+                QCOMPARE ( result[ 1 ].roleLabel, "区域" );
+            }
+        }
+        QCOMPARE ( header.textRequests + label.textRequests, 0 );
+    }
+
     void imageInsideLink ()
     {
         Node doc ( ROLE_SYSTEM_DOCUMENT, viewport );
