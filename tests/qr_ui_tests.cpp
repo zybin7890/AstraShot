@@ -92,7 +92,9 @@ private slots:
         preview ( canvas, "qr-selection" );
         QTest::mouseClick ( jump, Qt::LeftButton );
         QCOMPARE ( opened, QList<QUrl>{ QUrl ( "https://example.invalid/quick?id=1&v=2" ) } );
-        QVERIFY ( !modalVisible && !layerVisible && canvas->isMinimized () );
+        QVERIFY ( !modalVisible );
+        QTRY_VERIFY ( canvas->isMinimized () );
+        QCOMPARE ( layerVisible, qApp->platformName ().startsWith ( "wayland" ) );
     }
     void staleSelection ()
     {
@@ -152,8 +154,9 @@ private slots:
             QTest::mouseClick ( button, Qt::LeftButton );
         QCOMPARE ( opened.size (), 1 );
         QCOMPARE ( opened.first ().toEncoded (), QByteArray ( "https://example.invalid/p?x=1&y=a%2Fb+c#go" ) );
-        QCOMPARE ( layerVisible, pin );
-        QVERIFY ( !modalVisible );
+        const bool wayland = qApp->platformName ().startsWith ( "wayland" );
+        QCOMPARE ( layerVisible, pin || wayland );
+        QCOMPARE ( modalVisible, wayland );
         QTRY_VERIFY ( !panel || !panel->isVisible () );
         if ( pin )
             QVERIFY ( owner && owner->isVisible () );
@@ -220,7 +223,10 @@ private slots:
         QDesktopServices::setUrlHandler ( "https", this, "dispatch" );
         QTest::mouseClick ( visit, Qt::LeftButton );
         QCOMPARE ( opened.size (), 1 );
-        QVERIFY ( !layerVisible && !modalVisible );
+        const bool wayland = qApp->platformName ().startsWith ( "wayland" );
+        QCOMPARE ( layerVisible, wayland );
+        QCOMPARE ( modalVisible, wayland );
+        QTRY_VERIFY ( !qApp->activeModalWidget () && !owner );
     }
 };
 

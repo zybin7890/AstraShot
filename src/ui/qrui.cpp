@@ -18,6 +18,11 @@
 #include <QToolTip>
 #include <QUrl>
 #include <utility>
+#ifdef Q_OS_LINUX
+#include <QtGui/qguiapplication_platform.h>
+#include <memory>
+#include <wayland-client.h>
+#endif
 
 namespace
 {
@@ -47,10 +52,43 @@ bool openWeb ( const QUrl& url, QWidget* owner, QDialog* dialog = nullptr )
 {
     if ( url.isEmpty () )
         return false;
-    // Unmap both topmost surfaces *before* the OS activates the default
-    // browser. Closing a modal after dispatch can reactivate its owner.
     QPointer<Canvas>  canvas = qobject_cast<Canvas*> ( owner );
     QPointer<QDialog> sheet  = dialog;
+    auto finish = [ canvas, sheet ]
+    {
+        if ( sheet )
+            sheet->accept ();
+        if ( canvas )
+            canvas->finishWebLink ();
+    };
+#ifdef Q_OS_LINUX
+    if ( auto* wayland = qApp->nativeInterface<QNativeInterface::QWaylandApplication> () )
+    {
+        // Qt requests an activation token from the focused shell surface.
+        // Keep that surface alive through the compositor's reply. A queued
+        // close alone can run before the Wayland server sees the request.
+        if ( !QDesktopServices::openUrl ( url ) )
+            return false;
+        if ( auto* sync = wl_display_sync ( wayland->display () ) )
+        {
+            using Finish = decltype ( finish );
+            static const wl_callback_listener listener{
+                [] ( void* data, wl_callback* reply, uint32_t )
+                {
+                    std::unique_ptr<Finish> done ( static_cast<Finish*> ( data ) );
+                    wl_callback_destroy ( reply );
+                    ( *done ) ();
+                }
+            };
+            wl_callback_add_listener ( sync, &listener, new Finish ( finish ) );
+        }
+        else
+            finish ();
+        return true;
+    }
+#endif
+    // On Windows, unmap the topmost surfaces before opening the browser so
+    // that closing a modal cannot reactivate its owner over the new window.
     if ( sheet )
         sheet->hide ();
     if ( canvas )
@@ -63,10 +101,7 @@ bool openWeb ( const QUrl& url, QWidget* owner, QDialog* dialog = nullptr )
             sheet->show ();
         return false;
     }
-    if ( sheet )
-        sheet->accept ();
-    if ( canvas )
-        canvas->finishWebLink ();
+    finish ();
     return true;
 }
 

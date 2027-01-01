@@ -40,7 +40,7 @@ Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./as
 下面的步骤构建并暂存程序。如果需要生成安装包，额外安装 `dpkg-dev desktop-file-utils`，从源码根目录运行 `bash packaging/debian.sh`。脚本将执行离屏测试并验证安装包。生成的 DEB 和 SHA-256 文件位于 `dist`。
 
 ```sh
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-multimedia-dev qt6-svg-dev pkg-config libgstreamer-plugins-base1.0-dev libpulse-dev
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-multimedia-dev qt6-svg-dev pkg-config libgstreamer-plugins-base1.0-dev libpulse-dev libwayland-dev
 sudo apt install ffmpeg qt6-image-formats-plugins gstreamer1.0-plugins-base gstreamer1.0-pipewire
 sudo apt install qt6-wayland xdg-desktop-portal xdg-desktop-portal-kde \
     tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-cjk
