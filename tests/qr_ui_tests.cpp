@@ -90,11 +90,23 @@ private slots:
         QVERIFY ( !jump->geometry ().intersects ( inspect->geometry () ) );
         QVERIFY ( opened.isEmpty () );
         preview ( canvas, "qr-selection" );
+        const bool wayland = qApp->platformName ().startsWith ( "wayland" );
+        if ( wayland )
+            QTRY_VERIFY ( canvas->windowHandle ()->isExposed () );
+        QSignalSpy stateChanges ( canvas->windowHandle (), &QWindow::windowStateChanged );
         QTest::mouseClick ( jump, Qt::LeftButton );
         QCOMPARE ( opened, QList<QUrl>{ QUrl ( "https://example.invalid/quick?id=1&v=2" ) } );
         QVERIFY ( !modalVisible );
-        QTRY_VERIFY ( canvas->isMinimized () );
-        QCOMPARE ( layerVisible, qApp->platformName ().startsWith ( "wayland" ) );
+        QCOMPARE ( layerVisible, wayland );
+        if ( wayland )
+        {
+            // A later configure can clear Qt's minimized flag. Verify both
+            // the transition and the actual loss of exposure on Wayland.
+            QTRY_VERIFY ( stateChanges.contains ( { QVariant::fromValue ( Qt::WindowMinimized ) } ) );
+            QTRY_VERIFY ( !canvas->windowHandle ()->isExposed () );
+        }
+        else
+            QVERIFY ( canvas->isMinimized () );
     }
     void staleSelection ()
     {
