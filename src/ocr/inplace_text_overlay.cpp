@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "inplace_text_overlay.h"
 
 #include "icons.h"
@@ -158,21 +158,19 @@ void InplaceTextOverlay::buildHud ()
     row->setSpacing ( 6 );
 
     statusLabel = new QLabel ( mode == Mode::Translate ? "正在识别并翻译…" : "正在识别文字…", hud );
-    statusLabel->setStyleSheet ( "font-size:12px;color:#cbd5e1;" );
+    statusLabel->setObjectName ( "muted" );
     row->addWidget ( statusLabel );
 
-    copyBtn = new QPushButton ( glyph ( Copy, Theme::tokens ().textPrimary ), "复制", hud );
-    copyBtn->setFixedHeight ( 26 );
+    copyBtn = button ( "复制", hud );
+    copyBtn->setIcon ( glyph ( Copy ) );
+    copyBtn->setFixedHeight ( 30 );
     copyBtn->setCursor ( Qt::PointingHandCursor );
     connect ( copyBtn, &QPushButton::clicked, this, &InplaceTextOverlay::copySelection );
     row->addWidget ( copyBtn );
 
-    modeToggleBtn = new QPushButton (
-        glyph ( Translate, Theme::tokens ().textPrimary ),
-        mode == Mode::Translate ? "选字" : "翻译 F",
-        hud
-    );
-    modeToggleBtn->setFixedHeight ( 26 );
+    modeToggleBtn = button ( mode == Mode::Translate ? "选字" : "翻译 F", hud );
+    modeToggleBtn->setIcon ( glyph ( Translate ) );
+    modeToggleBtn->setFixedHeight ( 30 );
     modeToggleBtn->setCursor ( Qt::PointingHandCursor );
     connect (
         modeToggleBtn,
@@ -200,9 +198,9 @@ void InplaceTextOverlay::buildHud ()
     );
     row->addWidget ( modeToggleBtn );
 
-    bilingualBtn = new QPushButton ( "双语对照", hud );
+    bilingualBtn = button ( "双语对照", hud );
     bilingualBtn->setCheckable ( true );
-    bilingualBtn->setFixedHeight ( 26 );
+    bilingualBtn->setFixedHeight ( 30 );
     bilingualBtn->setVisible ( mode == Mode::Translate );
     bilingualBtn->setCursor ( Qt::PointingHandCursor );
     connect (
@@ -217,8 +215,8 @@ void InplaceTextOverlay::buildHud ()
     );
     row->addWidget ( bilingualBtn );
 
-    auto* reviewBtn = new QPushButton ( "校对 / 导出", hud );
-    reviewBtn->setFixedHeight ( 26 );
+    auto* reviewBtn = button ( "校对 / 导出", hud );
+    reviewBtn->setFixedHeight ( 30 );
     reviewBtn->setCursor ( Qt::PointingHandCursor );
     connect (
         reviewBtn,
@@ -230,6 +228,8 @@ void InplaceTextOverlay::buildHud ()
             emit finished ();
         }
     );
+    for ( auto* b : { copyBtn, modeToggleBtn, bilingualBtn, reviewBtn } )
+        b->setProperty ( "hudText", true );
     row->addWidget ( reviewBtn );
 
     auto* closeBtn = actionButton (

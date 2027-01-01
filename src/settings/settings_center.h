@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #pragma once
 #include <QDialog>
 #include <QMap>
 #include <QString>
 
+class GlobalKeys;
 class QStackedWidget;
 class QButtonGroup;
 class QLabel;
@@ -27,7 +28,7 @@ public:
         ImportAboutPage
     };
 
-    explicit SettingsCenter ( QWidget* parent = nullptr, Page initial = SystemPage );
+    explicit SettingsCenter ( QWidget* parent = nullptr, Page initial = SystemPage, GlobalKeys* keys = nullptr );
     void showPage ( Page page );
     void setGlobalIssue ( const QString& issue );
     void setTrayAvailable ( bool available );
@@ -45,6 +46,7 @@ signals:
     void openDataFolderRequested ();
 
 private:
+    GlobalKeys*     desktopKeys;
     QStackedWidget* pages            = nullptr;
     QButtonGroup*   navButtons       = nullptr;
     QLabel*         globalIssueLabel = nullptr;

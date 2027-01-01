@@ -1,7 +1,8 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "settings_center.h"
 
 #include "capture.h"
+#include "hotkeys.h"
 #include "icons.h"
 #include "key_capture_edit.h"
 #include "profile.h"
@@ -11,6 +12,7 @@
 #include "ui.h"
 
 #include <QApplication>
+#include <iterator>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -29,6 +31,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
@@ -39,6 +42,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QVariantAnimation>
 
 namespace
 {
@@ -60,7 +64,7 @@ public:
             this,
             [ this ]
             {
-                const qreal t = elapsed.elapsed () / 128.;
+                const qreal t = elapsed.elapsed () / 154.;
                 if ( t >= 1. )
                     hide ();
                 else
@@ -135,6 +139,95 @@ private:
     qreal         opacity = 1.;
 };
 
+// QCheckBox retains native keyboard toggling, accessibility and signals.
+// Paint only the switch here. Its descriptive text lives on the same row.
+class SettingSwitch final : public QCheckBox
+{
+public:
+    explicit SettingSwitch ( const QString& text )
+        : QCheckBox ( text )
+    {
+        setAccessibleName ( text );
+        setFixedSize ( 46, 28 );
+        setCursor ( Qt::PointingHandCursor );
+        slide.setDuration ( 146 );
+        slide.setEasingCurve ( QEasingCurve::OutCubic );
+        connect ( &slide, &QVariantAnimation::valueChanged, this, [ this ] ( const QVariant& value )
+        {
+            position = value.toReal ();
+            update ();
+        } );
+        connect ( this, &QCheckBox::toggled, this, [ this ] ( bool on )
+        {
+            slide.stop ();
+            if ( !transitionInterval ( this ) )
+            {
+                position = on;
+                update ();
+                return;
+            }
+            slide.setStartValue ( position );
+            slide.setEndValue ( qreal ( on ) );
+            slide.start ();
+        } );
+    }
+
+protected:
+    // The caption is outside the painted switch but remains part of its click target.
+    bool eventFilter ( QObject* watched, QEvent* event ) override
+    {
+        if ( isEnabled () && ( event->type () == QEvent::MouseButtonPress
+                              || event->type () == QEvent::MouseButtonRelease ) )
+        {
+            auto* caption = qobject_cast<QLabel*> ( watched );
+            auto* mouse   = static_cast<QMouseEvent*> ( event );
+            if ( caption && caption->buddy () == this && mouse->button () == Qt::LeftButton )
+            {
+                const bool pressed = event->type () == QEvent::MouseButtonPress;
+                const bool toggle  = !pressed && isDown () && caption->rect ().contains ( mouse->pos () );
+                setDown ( pressed );
+                if ( toggle )
+                    click ();
+                return true;
+            }
+        }
+        return QCheckBox::eventFilter ( watched, event );
+    }
+
+    bool hitButton ( const QPoint& pt ) const override
+    {
+        return rect ().contains ( pt );
+    }
+
+    void paintEvent ( QPaintEvent* ) override
+    {
+        const auto& theme = Theme::tokens ();
+        QPainter p ( this );
+        p.setRenderHint ( QPainter::Antialiasing );
+        p.setOpacity ( isEnabled () ? 1. : .55 );
+        if ( hasFocus () && window ()->testAttribute ( Qt::WA_KeyboardFocusChange ) )
+        {
+            p.setPen ( QPen ( theme.accentInk, 1.5 ) );
+            p.drawRoundedRect ( QRectF ( 1, 1, 44, 26 ), 13, 13 );
+        }
+        const auto accent = isDown () ? theme.accentPressed : underMouse () ? theme.accentHover : theme.accent;
+        const auto idle = theme.dark ? QColor ( "#646c7a" ) : QColor ( "#818b9c" );
+        const auto mix = [ this ] ( int a, int b ) { return qRound ( a + position * ( b - a ) ); };
+        p.setPen ( Qt::NoPen );
+        p.setBrush ( QColor ( mix ( idle.red (), accent.red () ), mix ( idle.green (), accent.green () ),
+                              mix ( idle.blue (), accent.blue () ) ) );
+        p.drawRoundedRect ( QRectF ( 4, 4, 38, 20 ), 10, 10 );
+        p.setBrush ( Qt::white );
+        const qreal width = isDown () ? 17. : 14.;
+        p.drawRoundedRect ( QRectF ( 7. + position * ( 32. - width ), 7., width, 14. ), 7., 7. );
+    }
+
+private:
+    QVariantAnimation slide;
+    qreal position = 0.;
+};
+
+#ifdef Q_OS_WIN
 bool toolExists ( const QString& relativePortable, const QString& fallbackExe )
 {
     const QString root = QCoreApplication::applicationDirPath ();
@@ -143,17 +236,25 @@ bool toolExists ( const QString& relativePortable, const QString& fallbackExe )
     return !fallbackExe.isEmpty () && !QStandardPaths::findExecutable ( fallbackExe ).isEmpty ();
 }
 
+#endif
+
 QPushButton* colorSwatchButton ( const QColor& initial, std::function<void ( const QColor& )> onPicked )
 {
     auto* btn = button ( {} );
     btn->setCursor ( Qt::PointingHandCursor );
-    btn->setFixedHeight ( 28 );
+    btn->setFixedHeight ( 33 );
     auto updateAppearance = [ btn ] ( const QColor& c )
     {
-        QPixmap pm ( 14, 14 );
-        pm.fill ( c );
+        QPixmap pm ( 48, 48 );
+        pm.fill ( Qt::transparent );
+        QPainter painter ( &pm );
+        painter.setRenderHint ( QPainter::Antialiasing );
+        painter.setPen ( QPen ( Theme::tokens ().borderStrong, 2 ) );
+        painter.setBrush ( c );
+        painter.drawRoundedRect ( QRect ( 1, 1, 46, 46 ), 12, 12 );
+        painter.end ();
         btn->setIcon ( QIcon ( pm ) );
-        btn->setIconSize ( { 14, 14 } );
+        btn->setIconSize ( { 16, 16 } );
         btn->setText ( "更改颜色" );
         btn->setToolTip ( c.name ( QColor::HexArgb ) );
     };
@@ -179,22 +280,18 @@ QPushButton* colorSwatchButton ( const QColor& initial, std::function<void ( con
 
 QLabel* statusChip ( const QString& text, bool ready )
 {
-    auto* l = new QLabel ( text );
-    l->setStyleSheet (
-        ready ? "font-size:11px;color:#4ade80;background:rgba(34,197,94,0.16);border-radius:5px;padding:3px 8px;"
-              : "font-size:11px;color:#94a3b8;background:rgba(148,163,184,0.16);border-radius:5px;padding:3px 8px;"
-    );
-    return l;
+    return label ( text, ready ? "stateReady" : "stateMissing" );
 }
 } // namespace
 
-SettingsCenter::SettingsCenter ( QWidget* parent, Page initial )
+SettingsCenter::SettingsCenter ( QWidget* parent, Page initial, GlobalKeys* keys )
     : QDialog ( parent )
+    , desktopKeys ( keys )
 {
     setWindowTitle ( "AstraShot 配置" );
     setObjectName ( "settingsRoot" );
     setWindowIcon ( Icons::render ( Logo ) );
-    resize ( 900, 680 );
+    resize ( 936, 724 );
     setMinimumSize ( 760, 520 );
     buildUi ();
     showPage ( initial );
@@ -208,18 +305,19 @@ void SettingsCenter::buildUi ()
 
     auto* sidebar = new QWidget ( this );
     sidebar->setObjectName ( "settingsSidebar" );
-    sidebar->setFixedWidth ( 190 );
+    sidebar->setFixedWidth ( 194 );
+    sidebar->setAttribute ( Qt::WA_StyledBackground );
     auto* navCol = new QVBoxLayout ( sidebar );
-    navCol->setContentsMargins ( 10, 14, 10, 12 );
+    navCol->setContentsMargins ( 12, 18, 12, 12 );
     navCol->setSpacing ( 3 );
 
     auto* brandRow = new QHBoxLayout;
-    brandRow->setContentsMargins ( 6, 0, 6, 10 );
+    brandRow->setContentsMargins ( 8, 0, 6, 14 );
     brandRow->setSpacing ( 8 );
     auto* brandLogo = new QLabel ( sidebar );
-    brandLogo->setPixmap ( Icons::pixmap ( Logo, { 22, 22 }, devicePixelRatioF () ) );
+    brandLogo->setPixmap ( Icons::pixmap ( Logo, { 30, 30 }, devicePixelRatioF () ) );
     brandRow->addWidget ( brandLogo );
-    auto* brandText = label ( "AstraShot", "section" );
+    auto* brandText = label ( "AstraShot", "brand" );
     brandRow->addWidget ( brandText );
     brandRow->addStretch ();
     navCol->addLayout ( brandRow );
@@ -236,7 +334,11 @@ void SettingsCenter::buildUi ()
         { "贴图", Pin },
         { "保存", Save },
         { "标注", Pen },
+#ifdef Q_OS_WIN
         { "快捷键 / 动作", GlobalKeyIcon },
+#else
+        { "全局快捷键", GlobalKeyIcon },
+#endif
         { "内置快捷键", KeyboardIcon },
         { "鼠标", MouseIcon },
         { "导入 / 关于", ImportExportIcon },
@@ -245,12 +347,15 @@ void SettingsCenter::buildUi ()
     navButtons = new QButtonGroup ( sidebar );
     for ( int i = 0; i < items.size (); ++i )
     {
+        if ( i == 2 || i == 6 || i == 9 )
+            navCol->addSpacing ( 7 );
         auto* b = button ( items[ i ].title, sidebar );
+        b->setAutoDefault ( false );
         b->setIcon ( Icons::render ( items[ i ].icon, Theme::tokens ().textSecondary ) );
         b->setObjectName ( "navItem" );
         b->setCheckable ( true );
-        b->setIconSize ( { 16, 16 } );
-        b->setFixedHeight ( 34 );
+        b->setIconSize ( { 19, 19 } );
+        b->setFixedHeight ( 37 );
         b->setCursor ( Qt::PointingHandCursor );
         connect (
             b,
@@ -258,7 +363,7 @@ void SettingsCenter::buildUi ()
             b,
             [ b, icon = items[ i ].icon ] ( bool selected )
             {
-                b->setIcon ( Icons::render ( icon, selected ? QColor ( Qt::white ) : Theme::tokens ().textSecondary ) );
+                b->setIcon ( Icons::render ( icon, selected ? Theme::tokens ().accentInk : Theme::tokens ().textSecondary ) );
             }
         );
         navCol->addWidget ( b );
@@ -269,7 +374,9 @@ void SettingsCenter::buildUi ()
 
     auto* resetBtn = button ( "恢复所有默认设置", sidebar );
     resetBtn->setObjectName ( "dangerSoft" );
-    resetBtn->setCursor ( Qt::PointingHandCursor );
+    resetBtn->setIcon ( Icons::render ( Undo, Theme::tokens ().danger ) );
+    resetBtn->setIconSize ( { 16, 16 } );
+    resetBtn->setAutoDefault ( false );
     connect (
         resetBtn,
         &QPushButton::clicked,
@@ -285,6 +392,10 @@ void SettingsCenter::buildUi ()
                 QSettings prefs;
                 prefs.remove ( "ui" );
                 prefs.setValue ( "resident", true );
+#ifndef Q_OS_WIN
+                prefs.remove ( "portalOptions" );
+                desktopKeys->disconnectSession ();
+#endif
                 emit themeChanged ();
                 emit hotkeysChanged ();
                 emit resetAllRequested ();
@@ -347,18 +458,20 @@ void SettingsCenter::setGlobalIssue ( const QString& issue )
     if ( issue.isEmpty () )
     {
         globalIssueLabel->setText ( "全局快捷键状态正常" );
-        globalIssueLabel->setStyleSheet ( "font-size:12px;color:#4ade80;" );
+        globalIssueLabel->setStyleSheet ( QString ( "font-size:12px;color:%1;" ).arg ( Theme::tokens ().success.name () ) );
     }
     else
     {
         globalIssueLabel->setText ( issue );
-        globalIssueLabel->setStyleSheet ( "font-size:12px;color:#f87171;" );
+        globalIssueLabel->setStyleSheet ( QString ( "font-size:12px;color:%1;" ).arg ( Theme::tokens ().danger.name () ) );
     }
 }
 
 void SettingsCenter::setTrayAvailable ( bool available )
 {
     trayAvailable = available;
+    if ( auto* toggle = pages->widget ( SystemPage )->findChild<QCheckBox*> ( "trayResident" ) )
+        toggle->setEnabled ( available );
 }
 
 void SettingsCenter::setClosedPinCount ( int count )
@@ -380,7 +493,7 @@ QWidget* SettingsCenter::wrapPage ( const QString& title, QWidget* content )
 
     auto* host = new QWidget;
     auto* col  = new QVBoxLayout ( host );
-    col->setContentsMargins ( 24, 20, 24, 22 );
+    col->setContentsMargins ( 26, 20, 26, 24 );
     col->setSpacing ( 14 );
     col->addWidget ( label ( title, "pageTitle" ) );
     col->addWidget ( content );
@@ -395,7 +508,7 @@ QWidget* SettingsCenter::makeCard ( QWidget* parent )
     auto* card = new QFrame ( parent );
     card->setObjectName ( "settingsCard" );
     auto* layout = new QVBoxLayout ( card );
-    layout->setContentsMargins ( 16, 6, 16, 6 );
+    layout->setContentsMargins ( 18, 5, 18, 5 );
     layout->setSpacing ( 0 );
     return card;
 }
@@ -411,14 +524,23 @@ QWidget* SettingsCenter::makeRow ( const QString& title, QWidget* control, const
 {
     auto* row = new QWidget;
     auto* h   = new QHBoxLayout ( row );
-    h->setContentsMargins ( 0, 8, 0, 8 );
+    h->setContentsMargins ( 0, 9, 0, 9 );
     h->setSpacing ( 16 );
 
     auto* textCol = new QVBoxLayout;
     textCol->setContentsMargins ( 0, 0, 0, 0 );
     textCol->setSpacing ( 2 );
-    auto* t = new QLabel ( title );
-    t->setStyleSheet ( "font-size:13px;font-weight:500;" );
+    auto* toggle = qobject_cast<QCheckBox*> ( control );
+    auto* t = label ( toggle ? toggle->text () : title );
+    t->setWordWrap ( true );
+    if ( toggle )
+    {
+        toggle->setAccessibleDescription ( subtitle );
+        toggle->setToolTip ( title );
+        t->setBuddy ( toggle );
+        t->setCursor ( Qt::PointingHandCursor );
+        t->installEventFilter ( toggle );
+    }
     textCol->addWidget ( t );
     if ( !subtitle.isEmpty () )
     {
@@ -430,7 +552,14 @@ QWidget* SettingsCenter::makeRow ( const QString& title, QWidget* control, const
     h->addLayout ( textCol, 1 );
     if ( control )
     {
-        control->setMinimumWidth ( 140 );
+        if ( !toggle )
+        {
+            if ( control->accessibleName ().isEmpty () )
+                control->setAccessibleName ( title );
+            if ( auto* field = control->findChild<QLineEdit*> () )
+                field->setAccessibleName ( title );
+            control->setMinimumWidth ( qobject_cast<QComboBox*> ( control ) ? 208 : 144 );
+        }
         h->addWidget ( control, 0, Qt::AlignRight | Qt::AlignVCenter );
     }
     return row;
@@ -447,7 +576,8 @@ QWidget* SettingsCenter::buildSystemPage ()
     auto* card = makeCard ();
     auto* lay  = qobject_cast<QVBoxLayout*> ( card->layout () );
 
-    auto* resident = new QCheckBox ( "静默驻留系统托盘" );
+    auto* resident = new SettingSwitch ( "静默驻留系统托盘" );
+    resident->setObjectName ( "trayResident" );
     resident->setChecked ( prefs.value ( "resident", true ).toBool () );
     resident->setEnabled ( trayAvailable );
     connect (
@@ -459,10 +589,11 @@ QWidget* SettingsCenter::buildSystemPage ()
             QSettings ().setValue ( "resident", on );
         }
     );
+#ifdef Q_OS_WIN
     lay->addWidget ( makeRow ( "常驻方式", resident, "启动时不弹出主窗口，通过 Ctrl+1 或单击托盘快速操作" ) );
     addDivider ( lay );
 
-    auto* autostart = new QCheckBox ( "开机自动启动（当前用户）" );
+    auto* autostart = new SettingSwitch ( "开机自动启动（当前用户）" );
     autostart->setChecked ( prefs.value ( "system/runAtStartup", false ).toBool () );
     connect (
         autostart,
@@ -477,7 +608,7 @@ QWidget* SettingsCenter::buildSystemPage ()
     lay->addWidget ( makeRow ( "开机启动", autostart ) );
     addDivider ( lay );
 
-    auto* gamePause = new QCheckBox ( "全屏游戏中自动暂停全局快捷键" );
+    auto* gamePause = new SettingSwitch ( "全屏游戏中自动暂停全局快捷键" );
     gamePause->setChecked ( prefs
             .value (
                 "keys/pauseDuringGames",
@@ -498,7 +629,7 @@ QWidget* SettingsCenter::buildSystemPage ()
     lay->addWidget ( makeRow ( "游戏防误触", gamePause, "仅检测独占全屏游戏，不影响普通最大化窗口" ) );
     addDivider ( lay );
 
-    auto* hwAccel = new QCheckBox ( "启用硬件加速图形捕获" );
+    auto* hwAccel = new SettingSwitch ( "硬件加速捕获窗口" );
     hwAccel->setChecked ( PixProfile::value ( "EnableHardwareAcceleration", true ).toBool () );
     connect (
         hwAccel,
@@ -509,7 +640,10 @@ QWidget* SettingsCenter::buildSystemPage ()
             PixProfile::setValue ( "EnableHardwareAcceleration", on );
         }
     );
-    lay->addWidget ( makeRow ( "硬件加速", hwAccel, "实时窗口贴图优先走 Windows 图形捕获 (WGC/DXGI)" ) );
+    lay->addWidget ( makeRow ( "硬件加速", hwAccel, "实时窗口贴图优先使用 Windows 图形捕获" ) );
+#else
+    lay->addWidget ( makeRow ( "常驻方式", resident, "启动时隐藏主窗口，可从系统托盘或已连接的全局快捷键使用" ) );
+#endif
     col->addWidget ( card );
 
     col->addWidget ( label ( "剪贴板与识别", "section" ) );
@@ -567,7 +701,7 @@ QWidget* SettingsCenter::buildSystemPage ()
             PixProfile::setValue ( "System.Text Recognition.PunctuationProcessing", punct->currentData ().toInt () );
         }
     );
-    ocrLay->addWidget ( makeRow ( "文字识别标点处理", punct ) );
+    ocrLay->addWidget ( makeRow ( "文字识别标点", punct ) );
     addDivider ( ocrLay );
 
     auto* copyConfirm = new QComboBox;
@@ -589,10 +723,10 @@ QWidget* SettingsCenter::buildSystemPage ()
             );
         }
     );
-    ocrLay->addWidget ( makeRow ( "复制识别文字确认", copyConfirm ) );
+    ocrLay->addWidget ( makeRow ( "复制识别结果", copyConfirm ) );
     addDivider ( ocrLay );
 
-    auto* fallbackLang = new QCheckBox ( "与界面同语时自动回退英文方向" );
+    auto* fallbackLang = new SettingSwitch ( "识别到中文时自动翻译成英语" );
     fallbackLang->setChecked ( PixProfile::value ( "System.Translate.FallbackLanguage", true ).toBool () );
     connect (
         fallbackLang,
@@ -612,23 +746,25 @@ QWidget* SettingsCenter::buildSystemPage ()
     auto* rowBox  = new QHBoxLayout;
     rowBox->setContentsMargins ( 0, 10, 0, 10 );
     rowBox->setSpacing ( 8 );
+#ifdef Q_OS_WIN
     const bool hasTranslate =
         ( toolExists ( "Tools/Translate/node.exe", {} ) && toolExists ( "Tools/Translate/bridge.cjs", {} ) )
         || toolExists ( "Tools/Translate/translateLocally.exe", "translateLocally" );
-    rowBox->addWidget ( statusChip (
-        toolExists ( "Tools/OCR/tesseract.exe", "tesseract" ) ? "OCR 引擎就绪" : "OCR 未安装",
-        toolExists ( "Tools/OCR/tesseract.exe", "tesseract" )
-    ) );
+    const bool hasOcr     = toolExists ( "Tools/OCR/tesseract.exe", "tesseract" );
+    const bool hasFormula = toolExists ( "astrashot-formula.exe", {} );
+    const bool hasFfmpeg  = toolExists ( "Tools/FFmpeg/ffmpeg.exe", "ffmpeg" );
+#else
+    const bool hasTranslate = !QStandardPaths::findExecutable ( "translateLocally" ).isEmpty ();
+    const bool hasOcr       = !QStandardPaths::findExecutable ( "tesseract" ).isEmpty ();
+    const bool hasFormula   = QFileInfo ( "/usr/lib/astrashot/astrashot-formula" ).isExecutable ();
+    const bool hasFfmpeg    = !QStandardPaths::findExecutable ( "ffmpeg" ).isEmpty ();
+#endif
+    rowBox->addWidget ( statusChip ( hasOcr ? "OCR 引擎就绪" : "OCR 未安装", hasOcr ) );
     rowBox->addWidget ( statusChip ( hasTranslate ? "离线翻译就绪" : "翻译未安装", hasTranslate ) );
-    rowBox->addWidget ( statusChip (
-        toolExists ( "astrashot-formula.exe", {} ) ? "LaTeX 公式就绪" : "公式未安装",
-        toolExists ( "astrashot-formula.exe", {} )
-    ) );
-    rowBox->addWidget ( statusChip (
-        toolExists ( "Tools/FFmpeg/ffmpeg.exe", "ffmpeg" ) ? "FFmpeg 录屏就绪" : "FFmpeg 未安装",
-        toolExists ( "Tools/FFmpeg/ffmpeg.exe", "ffmpeg" )
-    ) );
+    rowBox->addWidget ( statusChip ( hasFormula ? "LaTeX 公式就绪" : "公式未安装", hasFormula ) );
+    rowBox->addWidget ( statusChip ( hasFfmpeg ? "FFmpeg 录屏就绪" : "FFmpeg 未安装", hasFfmpeg ) );
     rowBox->addStretch ();
+    rowBox->setContentsMargins ( 0, 8, 0, 8 );
     engLay->addLayout ( rowBox );
     col->addWidget ( engCard );
 
@@ -771,6 +907,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     auto* card = makeCard ();
     auto* lay  = qobject_cast<QVBoxLayout*> ( card->layout () );
 
+#ifdef Q_OS_WIN
     auto* uiDetect = new QComboBox;
     uiDetect->addItem ( "检测 UI 元素（DWM + UIAutomation）", 0 );
     uiDetect->addItem ( "仅检测窗口边界", 1 );
@@ -821,6 +958,23 @@ QWidget* SettingsCenter::buildCapturePage ()
         }
     );
     lay->addWidget ( makeRow ( "截图捕获模式", capMode ) );
+#else
+    if ( Capture::usesPortal () )
+    {
+        auto* chooser = new SettingSwitch ( "截图前显示系统的屏幕和窗口选择器" );
+        chooser->setObjectName ( "portalOptions" );
+        chooser->setChecked ( prefs.value ( "portalOptions", false ).toBool () );
+        connect ( chooser, &QCheckBox::toggled, this, [] ( bool enabled )
+        {
+            QSettings ().setValue ( "portalOptions", enabled );
+        } );
+        lay->addWidget ( makeRow ( "Wayland 截图", chooser, "由桌面授权截图。关闭后直接框选截图区域" ) );
+    }
+    else
+        lay->addWidget ( makeRow ( "X11 截图", nullptr, "截取指针所在的屏幕，再框选区域" ) );
+    addDivider ( lay );
+    lay->addWidget ( makeRow ( "图像轮廓检测", nullptr, "滚轮切换层级，Tab 切换内外轮廓，按住 Shift 跳过吸附" ) );
+#endif
     addDivider ( lay );
 
     auto* borderW = new QSpinBox;
@@ -839,7 +993,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     lay->addWidget ( makeRow ( "选框线宽", borderW ) );
     addDivider ( lay );
 
-    auto* showLens = new QCheckBox ( "框选时显示像素放大镜" );
+    auto* showLens = new SettingSwitch ( "框选时显示像素放大镜" );
     showLens->setChecked ( prefs.value ( "lens", true ).toBool () );
     connect (
         showLens,
@@ -885,7 +1039,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     lay->addWidget ( makeRow ( "延时截图秒数", delay ) );
     addDivider ( lay );
 
-    auto* roundOn = new QCheckBox ( "默认启用圆角截图" );
+    auto* roundOn = new SettingSwitch ( "默认启用圆角截图" );
     roundOn->setChecked ( PixProfile::value ( "Screenshot.enableRoundRect", false ).toBool () );
     connect (
         roundOn,
@@ -915,7 +1069,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     lay->addWidget ( makeRow ( "圆角比例", roundRatio ) );
     addDivider ( lay );
 
-    auto* pinAndCopy = new QCheckBox ( "截图贴图时同时复制到剪贴板" );
+    auto* pinAndCopy = new SettingSwitch ( "截图贴图时同时复制到剪贴板" );
     pinAndCopy->setChecked ( PixProfile::value ( "Screenshot.SaveAndCopy", true ).toBool () );
     connect (
         pinAndCopy,
@@ -929,7 +1083,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     lay->addWidget ( makeRow ( "贴图并复制", pinAndCopy ) );
     addDivider ( lay );
 
-    auto* confirmEsc = new QCheckBox ( "按 Esc 退出截图前询问确认" );
+    auto* confirmEsc = new SettingSwitch ( "按 Esc 退出截图前询问确认" );
     confirmEsc->setChecked ( PixProfile::value ( "Screenshot.ConfirmOnCloseByKey", false ).toBool () );
     connect (
         confirmEsc,
@@ -943,7 +1097,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     lay->addWidget ( makeRow ( "退出确认", confirmEsc ) );
     addDivider ( lay );
 
-    auto* autoCrop = new QCheckBox ( "长截图回滚时自动裁剪重复尾部" );
+    auto* autoCrop = new SettingSwitch ( "长截图回滚时自动裁剪重复尾部" );
     autoCrop->setChecked ( PixProfile::value ( "Screenshot.Long Screenshot.AutoCrop", true ).toBool () );
     connect (
         autoCrop,
@@ -957,7 +1111,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     lay->addWidget ( makeRow ( "长截图自动裁剪", autoCrop ) );
     addDivider ( lay );
 
-    auto* autoMask = new QCheckBox ( "自动马赛克预选隐私信息" );
+    auto* autoMask = new SettingSwitch ( "自动马赛克预选隐私信息" );
     autoMask->setChecked ( prefs.value ( "privacy/automatic", true ).toBool () );
     connect (
         autoMask,
@@ -971,7 +1125,7 @@ QWidget* SettingsCenter::buildCapturePage ()
     lay->addWidget ( makeRow ( "原位自动马赛克", autoMask, "按 Shift+[ 时自动识别头像、电话、邮箱、IP 与二维码" ) );
     addDivider ( lay );
 
-    auto* syncMask = new QCheckBox ( "点击一处同步遮盖相同内容" );
+    auto* syncMask = new SettingSwitch ( "点击一处同步遮盖相同内容" );
     syncMask->setChecked ( prefs.value ( "privacy/sync", true ).toBool () );
     connect (
         syncMask,
@@ -1000,7 +1154,7 @@ QWidget* SettingsCenter::buildPinPage ()
     auto* lay  = qobject_cast<QVBoxLayout*> ( card->layout () );
 
     const bool imported = !PixProfile::values ().isEmpty ();
-    auto*      persist  = new QCheckBox ( "正常退出时在本机保留贴图记录" );
+    auto*      persist  = new SettingSwitch ( "正常退出时在本机保留贴图记录" );
     persist->setChecked (
         prefs.value ( "pins/persist", imported && prefs.value ( "history", 20 ).toInt () > 0 ).toBool ()
     );
@@ -1014,10 +1168,14 @@ QWidget* SettingsCenter::buildPinPage ()
             emit pinSettingsChanged ();
         }
     );
+#ifdef Q_OS_WIN
     lay->addWidget ( makeRow ( "贴图记录持久化", persist, "窗口贴图需先按 P 固定；写入 Data/AstraShot/Pins.cbor" ) );
+#else
+    lay->addWidget ( makeRow ( "贴图记录持久化", persist, "将贴图记录保存在当前用户的应用数据目录" ) );
+#endif
     addDivider ( lay );
 
-    auto* restoreOpen = new QCheckBox ( "启动时恢复上次未关闭的贴图" );
+    auto* restoreOpen = new SettingSwitch ( "启动时恢复上次未关闭的贴图" );
     restoreOpen->setChecked (
         prefs.value ( "pins/restoreOpen", imported && prefs.value ( "history", 20 ).toInt () > 0 ).toBool ()
     );
@@ -1072,7 +1230,8 @@ QWidget* SettingsCenter::buildPinPage ()
     lay->addWidget ( makeRow ( "已关闭记录", clearRow ) );
     addDivider ( lay );
 
-    auto* hideSource = new QCheckBox ( "新建实时窗口贴图时临时隐藏原窗口" );
+#ifdef Q_OS_WIN
+    auto* hideSource = new SettingSwitch ( "新建实时窗口贴图时临时隐藏原窗口" );
     hideSource->setChecked ( prefs.value ( "pins/hideWindowSource", false ).toBool () );
     connect (
         hideSource,
@@ -1085,8 +1244,8 @@ QWidget* SettingsCenter::buildPinPage ()
     );
     lay->addWidget ( makeRow ( "隐藏原窗口", hideSource, "右键可提前恢复，按 P 固定或关闭贴图时自动还原" ) );
     addDivider ( lay );
-
-    auto* roiText = new QCheckBox ( "缩略图模式下允许选择文字" );
+#endif
+    auto* roiText = new SettingSwitch ( "缩略图模式下允许选择文字" );
     roiText->setChecked ( PixProfile::value ( "Pin.textSelectableInRoiMode", true ).toBool () );
     connect (
         roiText,
@@ -1134,7 +1293,7 @@ QWidget* SettingsCenter::buildPinPage ()
     lay->addWidget ( makeRow ( "替换贴图行为", replaceAct ) );
     addDivider ( lay );
 
-    auto* destroyConfirm = new QCheckBox ( "销毁贴图（Ctrl+D / Shift+Esc）前二次确认" );
+    auto* destroyConfirm = new SettingSwitch ( "销毁贴图（Ctrl+D / Shift+Esc）前二次确认" );
     destroyConfirm->setChecked ( PixProfile::value ( "Pin.ConfirmationFlags", 10 ).toInt () != 0 );
     connect (
         destroyConfirm,
@@ -1269,7 +1428,7 @@ QWidget* SettingsCenter::buildSavePage ()
     saveLay->addWidget ( makeRow ( "文件名模板", rulesBtn, "支持 $yyyy-MM-dd_HH-mm-ss$ 等变量及重名策略" ) );
     addDivider ( saveLay );
 
-    auto* autoSave = new QCheckBox ( "自动保存截图到专用备份目录" );
+    auto* autoSave = new SettingSwitch ( "自动保存截图到专用备份目录" );
     autoSave->setChecked ( PixProfile::value ( "Save.AutoSave.enable", false ).toBool () );
     connect (
         autoSave,
@@ -1285,7 +1444,7 @@ QWidget* SettingsCenter::buildSavePage ()
     saveLay->addWidget ( makeRow ( "自动保存", autoSave, "便携版存放于 Data/AstraShot/AutoSave" ) );
     addDivider ( saveLay );
 
-    auto* autoClean = new QCheckBox ( "自动清理 7 天前的自动保存备份" );
+    auto* autoClean = new SettingSwitch ( "自动清理 7 天前的自动保存备份" );
     autoClean->setChecked ( PixProfile::value ( "Save.AutoSave.autoCleanupEnabled", true ).toBool () );
     connect (
         autoClean,
@@ -1299,7 +1458,7 @@ QWidget* SettingsCenter::buildSavePage ()
     saveLay->addWidget ( makeRow ( "过期自动清理", autoClean ) );
     addDivider ( saveLay );
 
-    auto* quickRec = new QCheckBox ( "录屏使用快速录制独立命名前缀" );
+    auto* quickRec = new SettingSwitch ( "录屏使用快速录制独立命名前缀" );
     quickRec->setChecked ( PixProfile::value ( "Save.QuickRecording.enable", true ).toBool () );
     connect (
         quickRec,
@@ -1361,7 +1520,7 @@ QWidget* SettingsCenter::buildSavePage ()
     rLay->addWidget ( makeRow ( "录制控制窗", recBar ) );
     addDivider ( rLay );
 
-    auto* exitAfter = new QCheckBox ( "编码保存后自动退出录屏窗口" );
+    auto* exitAfter = new SettingSwitch ( "编码保存后自动退出录屏窗口" );
     exitAfter->setChecked ( PixProfile::value ( "PixMovie.encode.exitRecordAfterEncode", true ).toBool () );
     connect (
         exitAfter,
@@ -1375,7 +1534,7 @@ QWidget* SettingsCenter::buildSavePage ()
     rLay->addWidget ( makeRow ( "完成后退出", exitAfter ) );
     addDivider ( rLay );
 
-    auto* hideWarn = new QCheckBox ( "录制时隐藏声音来源提醒按钮" );
+    auto* hideWarn = new SettingSwitch ( "录制时隐藏声音来源提醒按钮" );
     hideWarn->setChecked ( PixProfile::value ( "PixMovie.record.dontShowRecordingWarning", true ).toBool () );
     connect (
         hideWarn,
@@ -1409,7 +1568,7 @@ QWidget* SettingsCenter::buildSavePage ()
     rLay->addWidget ( makeRow ( "回放默认导出格式", pbFmt ) );
     addDivider ( rLay );
 
-    auto* pbProgress = new QCheckBox ( "回放导出默认显示底部进度条" );
+    auto* pbProgress = new SettingSwitch ( "回放导出默认显示底部进度条" );
     pbProgress->setChecked ( PixProfile::value ( "PixMovie.playback.progress.enable", true ).toBool () );
     connect (
         pbProgress,
@@ -1423,7 +1582,7 @@ QWidget* SettingsCenter::buildSavePage ()
     rLay->addWidget ( makeRow ( "画面进度条", pbProgress ) );
     addDivider ( rLay );
 
-    auto* sysMute = new QCheckBox ( "回放默认静音系统声音" );
+    auto* sysMute = new SettingSwitch ( "回放默认静音系统声音" );
     sysMute->setChecked ( PixProfile::value ( "PixMovie.playback.audio.system.muted", true ).toBool () );
     connect (
         sysMute,
@@ -1453,7 +1612,7 @@ QWidget* SettingsCenter::buildSavePage ()
     rLay->addWidget ( makeRow ( "系统声音默认音量", sysGain ) );
     addDivider ( rLay );
 
-    auto* micMute = new QCheckBox ( "回放默认静音麦克风" );
+    auto* micMute = new SettingSwitch ( "回放默认静音麦克风" );
     micMute->setChecked ( PixProfile::value ( "PixMovie.playback.audio.microphone.muted", true ).toBool () );
     connect (
         micMute,
@@ -1467,7 +1626,7 @@ QWidget* SettingsCenter::buildSavePage ()
     rLay->addWidget ( makeRow ( "麦克风静音", micMute ) );
     addDivider ( rLay );
 
-    auto* showKeys = new QCheckBox ( "回放默认显示按键字幕" );
+    auto* showKeys = new SettingSwitch ( "回放默认显示按键字幕" );
     showKeys->setChecked ( PixProfile::value ( "PixMovie.playback.keyboard.showKeyType", 15 ).toInt () != 0 );
     connect (
         showKeys,
@@ -1510,7 +1669,7 @@ QWidget* SettingsCenter::buildAnnotationPage ()
     ) );
     addDivider ( lay );
 
-    auto* remShot = new QCheckBox ( "截图时记住上次使用的工具" );
+    auto* remShot = new SettingSwitch ( "截图时记住上次使用的工具" );
     remShot->setChecked ( PixProfile::value ( "Mark.rememberLastToolInScreenShot", false ).toBool () );
     connect (
         remShot,
@@ -1524,7 +1683,7 @@ QWidget* SettingsCenter::buildAnnotationPage ()
     lay->addWidget ( makeRow ( "记忆截图工具", remShot ) );
     addDivider ( lay );
 
-    auto* remPin = new QCheckBox ( "贴图标注时记住上次使用的工具" );
+    auto* remPin = new SettingSwitch ( "贴图标注时记住上次使用的工具" );
     remPin->setChecked ( PixProfile::value ( "Mark.rememberLastToolInPin", false ).toBool () );
     connect (
         remPin,
@@ -1554,7 +1713,7 @@ QWidget* SettingsCenter::buildAnnotationPage ()
     lay->addWidget ( makeRow ( "最大笔刷 / 线宽上限", maxPen ) );
     col->addWidget ( card );
 
-    col->addWidget ( label ( "工具默认参数（导入的 PixPin 数值全部实时可调）", "section" ) );
+    col->addWidget ( label ( "工具默认参数", "section" ) );
     auto* presetCard = makeCard ();
     auto* pLay       = qobject_cast<QVBoxLayout*> ( presetCard->layout () );
 
@@ -1612,7 +1771,7 @@ QWidget* SettingsCenter::buildAnnotationPage ()
     pLay->addWidget ( makeRow ( "矩形标注圆角", rectRad ) );
     addDivider ( pLay );
 
-    auto* fillOn = new QCheckBox ( "默认填充几何图形" );
+    auto* fillOn = new SettingSwitch ( "默认填充几何图形" );
     fillOn->setChecked ( PixProfile::value ( "MarkBar.Geometry.Filling", false ).toBool () );
     connect (
         fillOn,
@@ -1665,7 +1824,7 @@ QWidget* SettingsCenter::buildAnnotationPage ()
     pLay->addWidget ( makeRow ( "文字默认字号", textSz ) );
     addDivider ( pLay );
 
-    auto* textBg = new QCheckBox ( "文字标注默认开启背景底色" );
+    auto* textBg = new SettingSwitch ( "文字标注默认开启背景底色" );
     textBg->setChecked ( PixProfile::value ( "MarkBar.Text.Background", true ).toBool () );
     connect (
         textBg,
@@ -1679,7 +1838,7 @@ QWidget* SettingsCenter::buildAnnotationPage ()
     pLay->addWidget ( makeRow ( "文字背景", textBg ) );
     addDivider ( pLay );
 
-    auto* textOutline = new QCheckBox ( "文字标注默认开启描边" );
+    auto* textOutline = new SettingSwitch ( "文字标注默认开启描边" );
     textOutline->setChecked ( PixProfile::value ( "MarkBar.Text.Outline", false ).toBool () );
     connect (
         textOutline,
@@ -1698,6 +1857,11 @@ QWidget* SettingsCenter::buildAnnotationPage ()
 
 QWidget* SettingsCenter::buildGlobalHotkeysPage ()
 {
+#ifndef Q_OS_WIN
+    if ( !desktopKeys )
+        desktopKeys = new GlobalKeys ( this );
+    return wrapPage ( "全局快捷键", desktopKeys->settingsPanel () );
+#else
     auto* wrap = new QWidget;
     auto* col  = new QVBoxLayout ( wrap );
     col->setContentsMargins ( 0, 0, 0, 0 );
@@ -1721,7 +1885,8 @@ QWidget* SettingsCenter::buildGlobalHotkeysPage ()
             }
         }
     );
-    clearAll->setFixedHeight ( 28 );
+    globalIssueLabel->setWordWrap ( true );
+    clearAll->setFixedHeight ( 32 );
     topBar->addWidget ( clearAll );
     col->addLayout ( topBar );
 
@@ -1747,7 +1912,8 @@ QWidget* SettingsCenter::buildGlobalHotkeysPage ()
         h->addWidget ( nameLbl, 1 );
 
         auto* edit = new KeyCaptureEdit ( ShortcutRegistry::globalKey ( def.id ), false, row );
-        edit->setFixedWidth ( 184 );
+        edit->setFixedWidth ( 190 );
+        edit->findChild<QLineEdit*> ()->setAccessibleName ( def.title );
         connect (
             edit,
             &KeyCaptureEdit::sequenceChanged,
@@ -1761,6 +1927,7 @@ QWidget* SettingsCenter::buildGlobalHotkeysPage ()
         h->addWidget ( edit );
 
         auto* trayCheck = new QCheckBox ( "托盘菜单", row );
+        trayCheck->setAccessibleName ( def.title + " · 托盘菜单" );
         trayCheck->setChecked ( ShortcutRegistry::globalShowOnTray ( def.id ) );
         connect (
             trayCheck,
@@ -1780,6 +1947,7 @@ QWidget* SettingsCenter::buildGlobalHotkeysPage ()
     }
     col->addWidget ( card );
     return wrapPage ( "快捷键 / 动作", wrap );
+#endif
 }
 
 QWidget* SettingsCenter::buildLocalHotkeysPage ()
@@ -1789,8 +1957,9 @@ QWidget* SettingsCenter::buildLocalHotkeysPage ()
     col->setContentsMargins ( 0, 0, 0, 0 );
     col->setSpacing ( 12 );
 
-    auto* tabRow = new QHBoxLayout;
-    tabRow->setSpacing ( 4 );
+    auto* tabRow = new QGridLayout;
+    tabRow->setHorizontalSpacing ( 5 );
+    tabRow->setVerticalSpacing ( 4 );
     auto* stack = new QStackedWidget;
     auto* chips = new QButtonGroup ( stack );
     new PageFade ( stack, chips );
@@ -1803,10 +1972,12 @@ QWidget* SettingsCenter::buildLocalHotkeysPage ()
         ShortcutCategory::ImagePin,
         ShortcutCategory::DynamicPin,
         ShortcutCategory::TextPin,
+#ifdef Q_OS_WIN
         ShortcutCategory::WindowPin,
+#endif
     };
 
-    for ( int ci = 0; ci < 8; ++ci )
+    for ( int ci = 0; ci < int ( std::size ( cats ) ); ++ci )
     {
         const auto cat  = cats[ ci ];
         auto*      chip = button ( ShortcutRegistry::categoryTitle ( cat ) );
@@ -1814,12 +1985,19 @@ QWidget* SettingsCenter::buildLocalHotkeysPage ()
         chip->setCheckable ( true );
         chip->setChecked ( ci == 0 );
         chip->setCursor ( Qt::PointingHandCursor );
-        tabRow->addWidget ( chip );
+        chip->setAutoDefault ( false );
+        tabRow->addWidget ( chip, ci / 4, ci % 4 );
         chips->addButton ( chip, ci );
 
         auto*      card  = makeCard ();
         auto*      lay   = qobject_cast<QVBoxLayout*> ( card->layout () );
-        const auto items = ShortcutRegistry::localShortcutsIn ( cat );
+        auto items = ShortcutRegistry::localShortcutsIn ( cat );
+#ifndef Q_OS_WIN
+        items.removeIf ( [] ( const auto& action ) { return action.id == "capture.windowPin"; } );
+        for ( auto& action : items )
+            if ( action.id == "capture.detectMode" )
+                action.title = "切换内外轮廓";
+#endif
         for ( int i = 0; i < items.size (); ++i )
         {
             const auto& def  = items[ i ];
@@ -1845,7 +2023,6 @@ QWidget* SettingsCenter::buildLocalHotkeysPage ()
         }
         stack->addWidget ( card );
     }
-    tabRow->addStretch ();
     col->addLayout ( tabRow );
     col->addWidget ( stack );
     return wrapPage ( "内置快捷键", wrap );
@@ -1946,10 +2123,11 @@ QWidget* SettingsCenter::buildImportAboutPage ()
     auto* lay  = qobject_cast<QVBoxLayout*> ( card->layout () );
 
     const QString countText = PixProfile::values ().isEmpty ()
-                                ? "尚未导入 PixPin 配置（可导入 PixPinConfig.json 或 AstraShot.pixpin.json）"
-                                : QString ( "当前已加载 %1 项 PixPin 兼容配置" ).arg ( PixProfile::values ().size () );
+                                ? "尚未导入 PixPin 配置"
+                                : QString ( "已加载 %1 项设置" ).arg ( PixProfile::values ().size () );
     profileBadge            = label ( countText, "muted" );
-    lay->addWidget ( makeRow ( "配置状态", profileBadge, PixProfile::filePath () ) );
+    profileBadge->setToolTip ( QDir::toNativeSeparators ( PixProfile::filePath () ) );
+    lay->addWidget ( makeRow ( "本地配置", profileBadge, QFileInfo ( PixProfile::filePath () ).fileName () ) );
     addDivider ( lay );
 
     auto* ioRow = new QWidget;
@@ -2016,8 +2194,8 @@ QWidget* SettingsCenter::buildImportAboutPage ()
     auto* meta = new QVBoxLayout;
     meta->setSpacing ( 2 );
     meta->addWidget ( label ( "AstraShot  " + QCoreApplication::applicationVersion (), "section" ) );
-    meta->addWidget ( label ( "原生 C++26 / Qt 6 · 无 WebView · 离线 OCR / 翻译 / 公式 / 录屏", "muted" ) );
-    meta->addWidget ( label ( "协议：MIT-NC-No-Rust（个人配置仅存于本地 Data 目录，不随源码发布）", "hint" ) );
+    meta->addWidget ( label ( "截图、贴图、文字识别与录屏", "muted" ) );
+    meta->addWidget ( label ( "自定义许可基于 AGPL-3.0+，禁止商用和 Rust 改写。详情见 LICENSE。", "hint" ) );
     header->addLayout ( meta, 1 );
     aLay->addLayout ( header );
     col->addWidget ( aboutCard );

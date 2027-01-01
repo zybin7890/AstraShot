@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #pragma once
 #include "theme.h"
 
@@ -17,16 +17,12 @@ public:
     {
         setAttribute ( Qt::WA_StyledBackground );
         setObjectName ( "inlineRename" );
-        setStyleSheet ( QString (
-            "#inlineRename{background:rgba(24,27,33,246);border:1px solid %1;border-radius:6px;}"
-            "#inlineRename QLineEdit{background:transparent;border:none;color:#eef2f6;padding:3px 6px;font-size:12px;}"
-        )
-                .arg ( Theme::accentColor ().name () ) );
         auto* row = new QHBoxLayout ( this );
         row->setContentsMargins ( 4, 2, 4, 2 );
         row->setSpacing ( 0 );
         edit = new QLineEdit ( initialTitle, this );
         edit->setPlaceholderText ( "输入标题，留空隐藏，Enter 保存" );
+        edit->setAccessibleName ( "贴图标题" );
         edit->selectAll ();
         edit->installEventFilter ( this );
         row->addWidget ( edit );

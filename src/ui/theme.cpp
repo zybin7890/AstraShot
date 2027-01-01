@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "theme.h"
 
 #include "icons.h"
@@ -9,6 +9,7 @@
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QMessageBox>
+#include <cmath>
 #include <QProxyStyle>
 #include <QSettings>
 #include <QStyleHints>
@@ -47,7 +48,7 @@ public:
         action->setProperty ( "shotPrimary", primary );
         action->setIcon ( Icons::render ( icon, primary ? QColor ( "#ffffff" ) : g_tokens.textPrimary ) );
         action->setIconSize ( { 15, 15 } );
-        action->setMinimumSize ( 84, 30 );
+        action->setMinimumSize ( 84, 34 );
         action->setCursor ( Qt::PointingHandCursor );
         if ( qobject_cast<QMessageBox*> ( row->window () ) )
         {
@@ -60,6 +61,17 @@ public:
         }
     }
 };
+
+// Preserve the selected hue. Foregrounds on pale / deep surfaces and
+// solid fills behind white labels need different lightness.
+double luminance ( const QColor& c )
+{
+    const auto linear = [] ( double v )
+    {
+        return v <= .04045 ? v / 12.92 : std::pow ( ( v + .055 ) / 1.055, 2.4 );
+    };
+    return .2126 * linear ( c.redF () ) + .7152 * linear ( c.greenF () ) + .0722 * linear ( c.blueF () );
+}
 
 QColor parseColorSetting ( const QString& raw, const QColor& fallback )
 {
@@ -97,7 +109,7 @@ bool isDark ()
 QColor accentColor ()
 {
     const QString custom = QSettings ().value ( "ui/accentColor" ).toString ();
-    return parseColorSetting ( custom, QColor ( "#3b82f6" ) );
+    return parseColorSetting ( custom, QColor ( "#1d61dc" ) );
 }
 
 QColor lockBorderColor ()
@@ -119,7 +131,7 @@ QColor passThroughColor ()
 int toolbarIconSize ()
 {
     const int level = QSettings ().value ( "ui/toolbarIconSize", 1 ).toInt ();
-    return level == 0 ? 15 : level == 2 ? 20 : 17;
+    return level == 0 ? 16 : level == 2 ? 20 : 18;
 }
 
 const PaletteTokens& tokens ()
@@ -129,96 +141,98 @@ const PaletteTokens& tokens ()
 
 QString floatingBarStyle ( bool dark )
 {
-    const QColor accent = accentColor ();
-    if ( dark )
-    {
-        return QString (
-            "QWidget#strip{background:rgba(26,29,35,246);border:1px solid rgba(255,255,255,26);border-radius:8px;}"
-            "QWidget#strip QPushButton{background:transparent;border:none;border-radius:5px;color:#e5e9f0;padding:0;}"
-            "QWidget#strip QPushButton:hover{background:rgba(255,255,255,22);}"
-            "QWidget#strip QPushButton:checked{background:rgba(%1,%2,%3,56);color:#ffffff;}"
-            "QWidget#strip QPushButton#primary{background:%4;color:#ffffff;border-radius:5px;}"
-            "QWidget#strip QPushButton#primary:hover{background:%5;}"
-            "QWidget#strip QLabel{color:#c9d1dc;background:transparent;font-size:12px;}"
-            "QWidget#strip QSpinBox,QWidget#strip QComboBox{background:#252931;color:#eef2f6;border:1px solid "
-            "rgba(255,255,255,26);border-radius:5px;padding:2px 6px;font-size:12px;}"
-            "QWidget#strip QSlider::groove:horizontal{height:3px;background:#3a404c;border-radius:1.5px;}"
-            "QWidget#strip QSlider::sub-page:horizontal{background:%4;border-radius:1.5px;}"
-            "QWidget#strip QSlider::handle:horizontal{width:12px;height:12px;margin:-4.5px "
-            "0;border-radius:6px;background:#f8fafc;border:1px solid %4;}"
-        )
-            .arg ( accent.red () )
-            .arg ( accent.green () )
-            .arg ( accent.blue () )
-            .arg ( accent.name (), accent.darker ( 112 ).name () );
-    }
-    return QString (
-        "QWidget#strip{background:rgba(255,255,255,248);border:1px solid rgba(15,23,42,26);border-radius:8px;}"
-        "QWidget#strip QPushButton{background:transparent;border:none;border-radius:5px;color:#1e293b;padding:0;}"
-        "QWidget#strip QPushButton:hover{background:rgba(15,23,42,14);}"
-        "QWidget#strip QPushButton:checked{background:rgba(%1,%2,%3,36);color:%4;}"
-        "QWidget#strip QPushButton#primary{background:%4;color:#ffffff;border-radius:5px;}"
-        "QWidget#strip QPushButton#primary:hover{background:%5;}"
-        "QWidget#strip QLabel{color:#334155;background:transparent;font-size:12px;}"
-        "QWidget#strip QSpinBox,QWidget#strip QComboBox{background:#f8fafc;color:#0f172a;border:1px solid "
-        "#cbd5e1;border-radius:5px;padding:2px 6px;font-size:12px;}"
-        "QWidget#strip QSlider::groove:horizontal{height:3px;background:#cbd5e1;border-radius:1.5px;}"
-        "QWidget#strip QSlider::sub-page:horizontal{background:%4;border-radius:1.5px;}"
-        "QWidget#strip QSlider::handle:horizontal{width:12px;height:12px;margin:-4.5px "
-        "0;border-radius:6px;background:#ffffff;border:1px solid %4;}"
-    )
-        .arg ( accent.red () )
-        .arg ( accent.green () )
-        .arg ( accent.blue () )
-        .arg ( accent.name (), accent.darker ( 112 ).name () );
+    const auto& p = tokens ();
+    return QString ( R"(
+QWidget#strip, QWidget#cropModes { background:%1; border:1px solid %2; border-radius:10px; }
+QWidget#strip QPushButton { background:transparent; border:1px solid transparent; border-radius:6px; color:%3; padding:0; }
+QWidget#strip QPushButton:hover { background:%4; }
+QWidget#strip QPushButton:checked { background:%5; color:%6; }
+QWidget#strip QPushButton:pressed { background:%7; }
+QWidget#strip QPushButton:focus { border-color:%6; }
+QWidget#cropModes QPushButton { background:transparent; border:none; border-radius:6px; padding:0; color:%3; font-size:12px; }
+QWidget#cropModes QPushButton:hover { background:%4; }
+QWidget#cropModes QPushButton:checked { background:%5; color:%6; font-weight:600; }
+QWidget#cropModes QPushButton#finishCrop:enabled { background:%8; color:white; }
+QWidget#cropModes QPushButton#finishCrop:hover { background:%9; }
+QWidget#cropModes QPushButton#subtractCrop:checked { background:%12; color:%13; }
+QWidget#cropModes QPushButton:disabled { color:%14; background:transparent; }
+QWidget#strip QPushButton[hudText="true"] { padding:0 8px; }
+QWidget#strip QPushButton#primary { background:%8; color:white; }
+QWidget#strip QPushButton#primary:hover { background:%9; }
+QWidget#strip QPushButton#primary:pressed { background:%10; }
+QWidget#strip QPushButton#primary:disabled { color:%14; background:%4; border-color:transparent; }
+QWidget#strip QLabel { color:%3; background:transparent; font-size:12px; }
+QWidget#strip QSpinBox, QWidget#strip QComboBox { background:%11; color:%3; border:1px solid %2; border-radius:5px; padding:2px 6px; font-size:12px; }
+QWidget#strip QSpinBox { padding:1px; }
+QWidget#strip QSpinBox:focus, QWidget#strip QComboBox:focus { border-color:%6; }
+QWidget#strip QSlider::groove:horizontal { height:4px; background:%2; border-radius:2px; }
+QWidget#strip QSlider::sub-page:horizontal { background:%8; border-radius:2px; }
+QWidget#strip QSlider::handle:horizontal { width:12px; height:12px; margin:-4px 0; border-radius:6px; background:white; border:1px solid %8; }
+)" )
+        .arg ( p.toolbarBg.name ( QColor::HexArgb ), p.borderStrong.name ( QColor::HexArgb ),
+               p.textPrimary.name (), p.hoverBg.name (), p.accentSoft.name ( QColor::HexArgb ), p.accentInk.name (),
+               p.pressedBg.name (), p.accent.name (), p.accentHover.name () )
+        .arg ( p.accentPressed.name (), dark ? p.inputBg.name () : p.surfaceBg.name (),
+               p.dangerSoft.name ( QColor::HexArgb ), p.danger.name (), p.textMuted.name () );
 }
 
 void apply ()
 {
     Icons::clearCache ();
-    const bool   dark      = isDark ();
-    const QColor accent    = accentColor ();
+    const bool dark = isDark ();
+    auto accent = accentColor ();
+    while ( luminance ( accent ) > .182 )
+        accent = accent.darker ( 105 );
     g_tokens.dark          = dark;
     g_tokens.accent        = accent;
-    g_tokens.accentHover   = dark ? accent.lighter ( 112 ) : accent.darker ( 110 );
-    g_tokens.accentPressed = dark ? accent.darker ( 114 ) : accent.darker ( 124 );
-    g_tokens.accentSoft    = QColor ( accent.red (), accent.green (), accent.blue (), dark ? 52 : 34 );
-    g_tokens.danger        = QColor ( "#ef4444" );
-    g_tokens.dangerSoft    = QColor ( 239, 68, 68, dark ? 44 : 28 );
-    g_tokens.success       = QColor ( "#22c55e" );
-    g_tokens.warning       = QColor ( "#f59e0b" );
+    g_tokens.accentHover   = accent.darker ( 109 );
+    g_tokens.accentPressed = accent.darker ( 123 );
+    g_tokens.accentSoft    = QColor ( accent.red (), accent.green (), accent.blue (), dark ? 64 : 24 );
+    g_tokens.accentInk     = accent;
+    // Account for the light blue selected row behind foreground icons and text.
+    while ( !dark && luminance ( g_tokens.accentInk ) > .119 )
+        g_tokens.accentInk = g_tokens.accentInk.darker ( 105 );
+    if ( dark )
+    {
+        const auto mix = [] ( int c ) { return qRound ( .46 * c + .54 * 255 ); };
+        g_tokens.accentInk = QColor ( mix ( accent.red () ), mix ( accent.green () ), mix ( accent.blue () ) );
+    }
+    g_tokens.danger        = QColor ( dark ? "#ff9994" : "#b42327" );
+    g_tokens.dangerSoft    = QColor ( 220, 38, 51, dark ? 35 : 20 );
+    g_tokens.success       = QColor ( dark ? "#7de4b5" : "#087452" );
+    g_tokens.warning       = QColor ( dark ? "#ffd283" : "#8a4b0b" );
 
     if ( dark )
     {
-        g_tokens.windowBg      = QColor ( "#16181c" );
-        g_tokens.sidebarBg     = QColor ( "#121417" );
-        g_tokens.cardBg        = QColor ( "#1e2127" );
-        g_tokens.surfaceBg     = QColor ( "#232730" );
-        g_tokens.toolbarBg     = QColor ( 26, 29, 35, 246 );
-        g_tokens.inputBg       = QColor ( "#252931" );
-        g_tokens.hoverBg       = QColor ( "#2b303a" );
-        g_tokens.pressedBg     = QColor ( "#323845" );
-        g_tokens.border        = QColor ( 255, 255, 255, 22 );
-        g_tokens.borderStrong  = QColor ( 255, 255, 255, 38 );
-        g_tokens.textPrimary   = QColor ( "#eef2f6" );
-        g_tokens.textSecondary = QColor ( "#b6becb" );
-        g_tokens.textMuted     = QColor ( "#828c9c" );
+        g_tokens.windowBg      = QColor ( "#191a1e" );
+        g_tokens.sidebarBg     = QColor ( "#15161a" );
+        g_tokens.cardBg        = QColor ( "#222429" );
+        g_tokens.surfaceBg     = QColor ( "#292b31" );
+        g_tokens.toolbarBg     = QColor ( 32, 34, 40, 252 );
+        g_tokens.inputBg       = QColor ( "#2d3037" );
+        g_tokens.hoverBg       = QColor ( "#333740" );
+        g_tokens.pressedBg     = QColor ( "#3b404a" );
+        g_tokens.border        = QColor ( 255, 255, 255, 21 );
+        g_tokens.borderStrong  = QColor ( 255, 255, 255, 39 );
+        g_tokens.textPrimary   = QColor ( "#f3f4f7" );
+        g_tokens.textSecondary = QColor ( "#c4c9d3" );
+        g_tokens.textMuted     = QColor ( "#a5adbb" );
     }
     else
     {
-        g_tokens.windowBg      = QColor ( "#f5f7fa" );
-        g_tokens.sidebarBg     = QColor ( "#eef1f6" );
+        g_tokens.windowBg      = QColor ( "#f6f7f9" );
+        g_tokens.sidebarBg     = QColor ( "#eff1f5" );
         g_tokens.cardBg        = QColor ( "#ffffff" );
-        g_tokens.surfaceBg     = QColor ( "#f8fafc" );
-        g_tokens.toolbarBg     = QColor ( 255, 255, 255, 248 );
+        g_tokens.surfaceBg     = QColor ( "#f5f6f9" );
+        g_tokens.toolbarBg     = QColor ( 255, 255, 255, 253 );
         g_tokens.inputBg       = QColor ( "#ffffff" );
-        g_tokens.hoverBg       = QColor ( "#edf2f7" );
-        g_tokens.pressedBg     = QColor ( "#e2e8f0" );
-        g_tokens.border        = QColor ( "#e2e8f0" );
-        g_tokens.borderStrong  = QColor ( "#cbd5e1" );
-        g_tokens.textPrimary   = QColor ( "#0f172a" );
-        g_tokens.textSecondary = QColor ( "#334155" );
-        g_tokens.textMuted     = QColor ( "#64748b" );
+        g_tokens.hoverBg       = QColor ( "#edf0f5" );
+        g_tokens.pressedBg     = QColor ( "#e1e5ed" );
+        g_tokens.border        = QColor ( "#e0e4eb" );
+        g_tokens.borderStrong  = QColor ( "#d2d7e0" );
+        g_tokens.textPrimary   = QColor ( "#191e28" );
+        g_tokens.textSecondary = QColor ( "#424b5d" );
+        g_tokens.textMuted     = QColor ( "#5c6779" );
     }
 
     qApp->setStyle ( new CompactDialogStyle );
@@ -257,57 +271,111 @@ void apply ()
         pal.setColor ( QPalette::Disabled, role, g_tokens.textMuted );
     }
     pal.setColor ( QPalette::PlaceholderText, g_tokens.textMuted );
+    pal.setColor ( QPalette::Link, g_tokens.accentInk );
     qApp->setPalette ( pal );
 
     const QString css = QString ( R"(
-QWidget#home, QDialog, QWidget#settingsRoot { background: %1; color: %2; }
-QWidget#settingsSidebar { background: %3; border-right: 1px solid %4; }
-QFrame#settingsCard, QFrame#card { background: %5; border: 1px solid %4; border-radius: 8px; }
-QFrame#settingsDivider { background: %4; max-height: 1px; min-height: 1px; border: none; }
-QWidget#historyList { background: %5; border: 1px solid %4; border-radius: 8px; }
-QFrame#historyRow { background: transparent; border: none; border-bottom: 1px solid %4; }
-QFrame#historyRow:hover { background: %6; }
-QLabel { background: transparent; color: %2; }
-QLabel#title { font-weight: 600; font-size: 18px; color: %2; }
-QLabel#pageTitle { font-weight: 600; font-size: 17px; color: %2; }
-QLabel#section { font-weight: 600; font-size: 13px; color: %2; }
-QLabel#muted { font-size: 12px; color: %7; }
-QLabel#hint { font-size: 11px; color: %8; }
-QLabel#binding { color: %8; font-size: 11px; }
-QLabel#badge { font-size: 11px; color: %9; background: %10; border-radius: 5px; padding: 3px 8px; }
-QPushButton { background: %11; border: 1px solid %12; border-radius: 6px; padding: 6px 12px; color: %2; }
-QPushButton:hover { background: %6; border-color: %12; }
-QPushButton:pressed { background: %13; }
-QPushButton#icon { background: transparent; border: none; border-radius: 5px; padding: 0; }
-QPushButton#icon:hover { background: %6; }
-QPushButton#icon:checked { background: %10; color: %9; }
-QPushButton#primary { color: #ffffff; background: %9; border: 1px solid %9; border-radius: 6px; padding: 6px 14px; font-weight: 600; }
-QPushButton#primary:hover { background: %14; border-color: %14; }
-QPushButton#primary:pressed { background: %15; border-color: %15; }
-QPushButton#dangerSoft { background: %16; color: #f87171; border: 1px solid transparent; border-radius: 6px; padding: 7px 12px; font-weight: 500; }
-QPushButton#dangerSoft:hover { background: rgba(239,68,68,0.28); color: #ffffff; }
-QPushButton#navItem { background: transparent; border: none; border-radius: 6px; padding: 7px 12px; text-align: left; color: %7; font-size: 13px; }
-QPushButton#navItem:hover { background: %6; color: %2; }
-QPushButton#navItem:checked { background: %9; color: #ffffff; font-weight: 600; }
-QPushButton#tabChip { background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 5px 10px; color: %7; font-size: 12px; }
-QPushButton#tabChip:hover { background: %6; color: %2; }
-QPushButton#tabChip:checked { background: %10; color: %9; border-color: %9; font-weight: 600; }
-QDialogButtonBox QPushButton[shotPrimary] { padding: 4px 12px; border-radius: 6px; }
-QDialogButtonBox QPushButton[shotPrimary="true"] { background: %9; border-color: %9; color: #ffffff; font-weight: 600; }
-QDialogButtonBox QPushButton[shotPrimary="true"]:hover { background: %14; border-color: %14; }
-QPushButton:disabled, QPushButton#primary:disabled { color: %8; background: transparent; border-color: %4; }
-QMenu { color: %2; background: %5; border: 1px solid %12; padding: 4px; border-radius: 8px; }
-QMenu::item { padding: 6px 22px 6px 10px; border-radius: 5px; font-size: 12px; }
-QMenu::item:selected { background: %9; color: #ffffff; }
-QMenu::item:disabled { color: %8; }
-QMenu::separator { background: %4; height: 1px; margin: 4px 6px; }
+QWidget#home, QDialog, QWidget#settingsRoot { background:%1; color:%2; }
+QWidget#home QPushButton[quick="true"] { text-align:left; padding:0 0 0 11px; font-size:13px; font-weight:600; border-radius:9px; }
+QWidget#home QLabel#binding { color:%7; background:%11; border-radius:5px; padding:3px 5px; font-size:12px; }
+QWidget#home QPushButton#primary QLabel#binding { color:white; background:rgba(255,255,255,34); }
+QWidget#home QPushButton#historyLink { border:1px solid transparent; background:transparent; color:%18; padding:4px 8px; }
+QWidget#home QPushButton#historyLink:hover { background:%10; }
+QWidget#home QPushButton#historyLink:focus { border-color:%18; }
+QLabel#shotCount { border-radius:5px; background:%6; color:%7; padding:2px 7px; font-size:12px; }
+QWidget#inlineRename { background:%5; border:1px solid %18; border-radius:7px; }
+QWidget#inlineRename QLineEdit { background:transparent; border:none; color:%2; padding:2px 6px; font-size:13px; }
+QWidget#settingsSidebar { background:%3; border-right:1px solid %4; }
+QFrame#settingsCard, QFrame#card, QWidget#historyList { background:%5; border:1px solid %4; border-radius:10px; }
+QFrame#settingsDivider { background:%4; max-height:1px; min-height:1px; border:none; }
+QFrame#historyRow { background:transparent; border:none; border-radius:7px; }
+QFrame#historyRow:hover { background:%11; }
+QLabel { background:transparent; color:%2; }
+QLabel#title, QLabel#pageTitle { font-weight:600; font-size:20px; color:%2; }
+QLabel#section { font-weight:600; font-size:14px; color:%2; }
+QLabel#muted { font-size:12px; color:%7; }
+QLabel#hint { font-size:12px; color:%8; }
+QLabel#binding { font-size:12px; color:%8; }
+QLabel#badge, QLabel#stateReady, QLabel#stateMissing { font-size:12px; color:%18; background:%10; border-radius:6px; padding:4px 9px; }
+QLabel#stateReady { background:rgba(15,158,103,24); color:%20; }
+QLabel#stateMissing { background:%6; color:%7; }
+QLabel#brand { font-size:16px; font-weight:600; }
+QLabel#subheading { font-size:16px; font-weight:600; }
+QLabel#qrPreview { background:%10; border-radius:10px; }
+QLabel#qrThumbnail { background:white; border:1px solid %4; border-radius:9px; }
+QLabel#recordSymbol { background:%16; border-radius:11px; }
+QFrame#recordIntro { background:%5; border:1px solid %4; border-radius:10px; }
+QPushButton#recordOpen { color:%18; background:transparent; padding:6px 8px; border-color:transparent; }
+QPushButton#recordOpen:hover { background:%10; }
+QPushButton#recordOpen:focus { border-color:%18; }
+QPushButton#copyTranslation { padding:5px 10px; border-color:transparent; color:%18; background:%10; }
+QPushButton#copyTranslation:hover { background:%6; }
+QPushButton#copyTranslation:focus { border-color:%18; }
+QPushButton#copyTranslation:disabled { color:%8; background:transparent; }
+QWidget#picker, QWidget#formulaPicker { background:%6; border:1px solid %4; border-radius:9px; }
+QWidget#picker QPushButton, QWidget#formulaPicker QPushButton { background:transparent; color:%7; padding:5px 13px; border:1px solid transparent; border-radius:6px; }
+QWidget#picker QPushButton:hover, QWidget#formulaPicker QPushButton:hover { color:%2; background:%11; }
+QWidget#picker QPushButton:checked, QWidget#formulaPicker QPushButton:checked { background:%5; color:%18; font-weight:600; }
+QWidget#picker QPushButton:focus, QWidget#formulaPicker QPushButton:focus { border-color:%18; }
+QPushButton#qrVisit { background:%9; border-color:%9; color:white; font-weight:600; }
+QPushButton#qrVisit:hover { background:%14; border-color:%14; }
+QPushButton#qrVisit:pressed { background:%15; border-color:%15; }
+QPushButton#qrVisit:focus { border-color:%2; }
+QPushButton#qrJump, QPushButton#qrResult { background:%5; border:1px solid %12; border-radius:7px; padding:6px 11px; font-size:12px; font-weight:600; }
+QPushButton#qrResult:hover { background:%6; }
+QPushButton#qrJump { background:%9; border-color:%9; color:white; }
+QPushButton#qrJump:hover { background:%14; }
+QPushButton#qrJump:pressed { background:%15; }
+QPushButton#qrResult:pressed { background:%13; }
+QPushButton { background:%5; border:1px solid %12; border-radius:7px; padding:6px 12px; color:%2; }
+QPushButton:hover { background:%6; }
+QPushButton:pressed { background:%13; }
+QPushButton#icon, QPushButton#historyThumb { background:transparent; border:1px solid transparent; border-radius:6px; padding:0; }
+QPushButton#historyThumb { background:%11; }
+QPushButton#icon:hover, QPushButton#historyThumb:hover { background:%6; }
+QPushButton#icon:checked { background:%10; color:%18; }
+QPushButton#icon:pressed { background:%13; }
+QPushButton#icon:disabled { background:transparent; border-color:transparent; }
+QPushButton#primary, QDialogButtonBox QPushButton[shotPrimary="true"] { color:white; background:%9; border-color:%9; padding:6px 14px; font-weight:600; }
+QPushButton#primary:hover, QDialogButtonBox QPushButton[shotPrimary="true"]:hover { background:%14; border-color:%14; }
+QPushButton#primary:pressed, QDialogButtonBox QPushButton[shotPrimary="true"]:pressed { background:%15; border-color:%15; }
+QPushButton#dangerSoft { background:transparent; color:%19; border-color:transparent; }
+QPushButton#dangerSoft:hover { background:%16; }
+QPushButton#dangerSoft:pressed { background:rgba(220,38,51,48); }
+QPushButton#navItem { background:transparent; border:1px solid transparent; border-radius:7px; padding:6px 13px; text-align:left; color:%7; font-size:14px; }
+QPushButton#navItem:hover { background:%5; color:%2; }
+QPushButton#navItem:checked { background:%10; color:%18; font-weight:600; }
+QPushButton#tabChip { background:transparent; border:1px solid transparent; border-radius:6px; padding:6px 8px; color:%7; font-size:12px; }
+QPushButton#tabChip:hover { background:%6; color:%2; }
+QPushButton#tabChip:checked { background:%10; color:%18; font-weight:600; }
+QPushButton#shortcutConflict { font-size:12px; color:%21; background:rgba(221,151,35,28); border-color:transparent; padding:4px 8px; }
+QPushButton#shortcutConflict:hover { background:rgba(221,151,35,46); }
+QDialogButtonBox QPushButton[shotPrimary] { padding:5px 12px; }
+QPushButton:focus, QPushButton#icon:focus, QPushButton#navItem:focus, QPushButton#historyThumb:focus, QPushButton#tabChip:focus, QPushButton#dangerSoft:focus { border-color:%18; }
+QPushButton#primary:focus, QDialogButtonBox QPushButton[shotPrimary="true"]:focus { border-color:%2; }
+QPushButton:disabled, QPushButton#primary:disabled, QPushButton#dangerSoft:disabled { color:%8; background:%11; border-color:%4; }
+QMenu { color:%2; background:%5; border:1px solid %12; padding:5px; border-radius:9px; }
+QMenu::item { padding:7px 24px 7px 11px; border-radius:5px; font-size:13px; }
+QMenu::item:selected { background:%10; color:%2; }
+QMenu::item:disabled { color:%8; }
+QMenu::separator { background:%4; height:1px; margin:4px 6px; }
 QLineEdit, QPlainTextEdit, QTextBrowser#qrBody, QComboBox, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {
-    background: %17; color: %2; border: 1px solid %12; border-radius: 6px; padding: 5px 8px;
+    background: %17; color: %2; border: 1px solid %12; border-radius: 7px; padding: 6px 9px;
 }
 QLineEdit:focus, QPlainTextEdit:focus, QTextBrowser#qrBody:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QKeySequenceEdit:focus {
-    border-color: %9;
+    border-color: %18;
 }
-QComboBox { padding-right: 22px; }
+QTextBrowser#qrBody { font-size:14px; background:%5; padding:10px; border-color:%4; border-radius:9px; }
+QTextBrowser#qrBody:focus { border-color:%18; }
+QComboBox { padding-right: 24px; }
+QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover { border-color:%18; }
+QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QLineEdit:disabled { color:%8; background:%11; border-color:%4; }
+QComboBox QAbstractItemView { background:%5; color:%2; border:1px solid %12; selection-background-color:%9; selection-color:white; padding:4px; }
+QComboBox QAbstractItemView::item { min-height:26px; padding:0 5px; }
+QRadioButton { color:%2; spacing:8px; }
+QRadioButton::indicator { width:14px; height:14px; border-radius:8px; background:%17; border:1px solid %8; }
+QRadioButton::indicator:checked { border:5px solid %9; width:6px; height:6px; background:white; }
+QRadioButton::indicator:focus { border-color:%18; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 20px; border: none; background: transparent; }
 QComboBox::down-arrow { image: url(:/chevron-down.svg); width: 11px; height: 7px; }
 QComboBox::down-arrow:on { image: url(:/chevron-up.svg); }
@@ -320,13 +388,16 @@ QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(:/chevron-up.svg); wid
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(:/chevron-down.svg); width: 9px; height: 5px; }
 QCheckBox { spacing: 8px; color: %2; }
 QCheckBox::indicator { width: 15px; height: 15px; border-radius: 4px; border: 1px solid %12; background: %17; }
-QCheckBox::indicator:hover { border-color: %9; }
+QCheckBox::indicator:hover { border-color: %18; }
 QCheckBox::indicator:checked { background: %9; border-color: %9; image: url(:/tick.svg); }
-QCheckBox::indicator:disabled { opacity: 0.45; }
+QCheckBox:focus { color:%18; }
+QCheckBox::indicator:disabled { border-color:%4; background:%6; }
+QCheckBox::indicator:disabled:checked { background:%8; }
+QCheckBox:disabled { color:%8; }
 QSlider::groove:horizontal { height: 4px; background: %12; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: %9; border-radius: 2px; }
 QSlider::handle:horizontal { width: 12px; height: 12px; margin: -4px 0; border-radius: 6px; background: #ffffff; border: 1px solid %9; }
-QToolTip { background: #1e2127; color: #eef2f6; border: 1px solid rgba(255,255,255,28); border-radius: 5px; padding: 4px 8px; font-size: 12px; }
+QToolTip { background:%5; color:%2; border:1px solid %12; border-radius:6px; padding: 4px 8px; font-size: 12px; }
 QScrollArea { border: none; background: transparent; }
 QScrollArea > QWidget > QWidget { background: transparent; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
@@ -353,7 +424,11 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
                             .arg ( g_tokens.accentHover.name () )
                             .arg ( g_tokens.accentPressed.name () )
                             .arg ( g_tokens.dangerSoft.name ( QColor::HexArgb ) )
-                            .arg ( g_tokens.inputBg.name () );
+                            .arg ( g_tokens.inputBg.name () )
+                            .arg ( g_tokens.accentInk.name () )
+                            .arg ( g_tokens.danger.name () )
+                            .arg ( g_tokens.success.name () )
+                            .arg ( g_tokens.warning.name () );
 
     qApp->setStyleSheet ( css + floatingBarStyle ( dark ) );
 }

@@ -232,22 +232,16 @@ void PinWindow::beginPassing ()
     panel->setWindowTitle ( "AstraShot · 退出鼠标穿透" );
     panel->setWindowFlags ( Qt::Window | Qt::WindowStaysOnTopHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint );
     auto col = new QVBoxLayout ( panel );
-    col->setContentsMargins ( 15, 12, 15, 12 );
+    col->setContentsMargins ( 18, 14, 18, 14 );
     col->setSpacing ( 8 );
     auto row = new QHBoxLayout;
-    row->addWidget ( label ( "鼠标穿透", "badge" ) );
+    row->addWidget ( label ( "鼠标穿透", "badge" ), 0, Qt::AlignVCenter );
     auto slider = new QSlider ( Qt::Horizontal );
     passAlpha   = qMin ( alpha, .5 );
     slider->setRange ( 10, 100 );
     slider->setValue ( qRound ( passAlpha * 100 ) );
     slider->setAccessibleName ( "穿透时的不透明度" );
     slider->setMinimumWidth ( 100 );
-    slider->setStyleSheet ( QString (
-        "QSlider::groove:horizontal{height:4px;background:%1;border-radius:2px;}"
-        "QSlider::sub-page:horizontal{background:%2;border-radius:2px;}"
-        "QSlider::handle:horizontal{background:%2;width:12px;height:12px;margin:-4px 0;border-radius:6px;}"
-    )
-            .arg ( Theme::tokens ().borderStrong.name ( QColor::HexArgb ), Theme::accentColor ().name () ) );
     row->addWidget ( slider );
     auto value = label ( QString::number ( slider->value () ) + "%" );
     value->setMinimumWidth ( 42 );

@@ -2,11 +2,13 @@
 
 面向 Debian 13 KDE Plasma 与 Windows 11 x64 的 Qt 6 Widgets 截图与标注工具。提供独立入口和系统托盘。程序使用 C++26，工程的 C 语言标准设为 C23，无 Rust 或 WebView 依赖。
 
-[下载 2.2.0 预览版](https://github.com/zybin7890/AstraShot/releases/tag/preview-2.2.0) · [稳定版](https://github.com/zybin7890/AstraShot/releases/latest)
+[下载 2.3.0 预览版](https://github.com/zybin7890/AstraShot/releases/tag/preview-2.3.0) · [稳定版](https://github.com/zybin7890/AstraShot/releases/latest)
+
+2.3.0 统一了浅色和深色界面。主窗口直接显示常用快捷键，设置页可点击开关或文字切换选项。截图、贴图和录屏共用一套工具栏。识别到网页二维码后可直接点网址或「打开链接」，其他文本可一键复制。已有快捷键和本地设置继续生效。
 
 ## Windows 11 x64 便携预览
 
-完整解压后双击 `AstraShot.exe`。拖入静态图直接标注，拖入动图直接播放。主窗口按 Ctrl+1 截图，框选后按 Ctrl+T 贴到桌面。F2 可为贴图命名。要在其他应用里使用快捷键，请在「偏好设置 → 全局快捷键」启用相应动作。这里可以单独设置 13 个动作的按键和托盘显示。留空就不注册。遇到冲突可更换按键，也可以退出占用程序，AstraShot 约每三秒重试一次。需要常驻时勾选「关闭主窗口后保留托盘」。
+完整解压后双击 `AstraShot.exe`。拖入静态图直接标注，拖入动图直接播放。主窗口按 Ctrl+1 截图，框选后按 Ctrl+T 贴到桌面。F2 可为贴图命名。要在其他应用里使用快捷键，请在「偏好设置 → 全局快捷键」启用相应动作。这里可以单独设置 13 个动作的按键和托盘显示。留空就不注册。遇到冲突可更换按键，也可以退出占用程序，AstraShot 约每三秒重试一次。需要常驻时打开「静默驻留系统托盘」。
 
 保留程序旁的 `portable.flag`。偏好、导入值和历史保存在同一目录下的 `Data`。分享时请使用原始压缩包，避免带出个人记录。录屏优先查找 `Tools/FFmpeg/ffmpeg.exe`，也可使用 PATH 中的 FFmpeg。回放依赖 Qt Multimedia 及配套插件。文字识别使用 Tesseract 和相应语言包，翻译与公式识别组件按需装入同名 `AstraShot` 目录。KDE 的快捷键和屏幕共享门户只适用于 Linux。
 
@@ -31,14 +33,14 @@ cmake --build build-win
 
 ## 在 KDE Plasma 安装
 
-Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_2.2.0_amd64.deb`。应用菜单中打开「AstraShot」。Wayland 下截图与连续采集分开授权，请在系统对话框选择对应屏幕或窗口。原始截图和短片均在本机处理。
+Debian 13 amd64 下载 DEB 后，在下载目录中运行 `sudo apt install ./astrashot_2.3.0_amd64.deb`。应用菜单中打开「AstraShot」。Wayland 下截图与连续采集分开授权，请在系统对话框选择对应屏幕或窗口。原始截图和短片均在本机处理。
 
 ## 从源码构建
 
 下面的步骤构建并暂存程序。如果需要生成安装包，额外安装 `dpkg-dev desktop-file-utils`，从源码根目录运行 `bash packaging/debian.sh`。脚本将执行离屏测试并验证安装包。生成的 DEB 和 SHA-256 文件位于 `dist`。
 
 ```sh
-sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-multimedia-dev pkg-config libgstreamer-plugins-base1.0-dev libpulse-dev
+sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-multimedia-dev qt6-svg-dev pkg-config libgstreamer-plugins-base1.0-dev libpulse-dev
 sudo apt install ffmpeg qt6-image-formats-plugins gstreamer1.0-plugins-base gstreamer1.0-pipewire
 sudo apt install qt6-wayland xdg-desktop-portal xdg-desktop-portal-kde \
     tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-cjk
@@ -47,11 +49,11 @@ cmake --build build --target AstraShot
 DESTDIR="$PWD/stage" cmake --install build
 ```
 
-在 Linux 上生成 `build/astrashot`。暂存目录包含 `usr/bin/astrashot`、应用菜单入口、图标与文档。直接安装到系统时由打包方处理权限。使用 GCC 14 或更新的可识别 C++26 草案选项的编译器以及 Qt 6.5+ Widgets、DBus、Concurrent。目标环境为 Qt 6.8。Windows 的 MinGW/Qt 构建生成 `AstraShot.exe`，可按上文生成便携 ZIP。GCC 16 配合旧版 Qt 时自动加载随附的数值头兼容处理。
+在 Linux 上生成 `build/astrashot`。暂存目录包含 `usr/bin/astrashot`、应用菜单入口、图标与文档。直接安装到系统时由打包方处理权限。使用 GCC 14 或更新的可识别 C++26 草案选项的编译器以及 Qt 6.5+ 的 Widgets、DBus、Concurrent、PrintSupport、Multimedia 和 Svg 模块。目标环境为 Qt 6.8。Windows 的 MinGW/Qt 构建生成 `AstraShot.exe`，可按上文生成便携 ZIP。GCC 16 配合旧版 Qt 时自动加载随附的数值头兼容处理。
 
 ## 日常使用
 
-启动 `astrashot` 打开最近截图。主窗口可拖入本地图片。菜单提供截图、剪贴板贴图和长图入口。托盘可用时，单击按偏好进入截图或设置，中键贴图，右键打开菜单。偏好设置可调整延时、取色放大镜、快速保存目录、贴图初始不透明度、识别语言、历史上限和托盘驻留。
+直接运行 `astrashot` 时，默认驻留在托盘。没有系统托盘或已关闭驻留时，启动会打开设置。使用 `astrashot --history` 查看最近截图。主窗口可拖入本地图片。菜单提供截图、剪贴板贴图和长图入口。托盘可用时，单击按偏好进入截图或设置，中键贴图，右键打开菜单。偏好设置可调整延时、取色放大镜、快速保存目录、贴图初始不透明度、识别语言、历史上限和托盘驻留。
 
 | 入口 | 操作 |
 | --- | --- |
@@ -62,7 +64,7 @@ DESTDIR="$PWD/stage" cmake --install build
 | `astrashot --history` / `--settings` / `--tray` | 查看历史、打开偏好或启动到托盘 |
 | `astrashot /path/to/image.png` | 打开并标注本地图片，主窗口也支持 Ctrl+O |
 
-Linux 上已有实例时通过会话 D-Bus 转发命令。窗口内快捷键只在相应窗口获得焦点时生效。在「偏好设置 → 全局快捷键」点击「连接 KDE」，通过 [XDG GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) 选择全局快捷键。建议使用 Ctrl+Alt+1 至 4，分别对应截图、贴图、长图和录屏面板。实际按键由系统确认，可从 KDE 的快捷键设置修改。需在应用运行时使用。想取消响应时点「断开连接」。
+Linux 上已有实例时通过会话 D-Bus 转发命令。窗口内快捷键只在相应窗口获得焦点时生效。在「偏好设置 → 全局快捷键」点击「连接 KDE」，通过 [XDG GlobalShortcuts](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html) 选择全局快捷键。建议使用 Ctrl+Alt+1 至 4，分别对应截图、剪贴板贴图、长截图和录屏。连接后，设置页显示 KDE 确认的实际按键，未分配的动作会单独标明。可从 KDE 的快捷键设置修改。需在应用运行时使用。想取消响应时点「断开连接」。
 
 ### 截图与标注
 
@@ -207,4 +209,8 @@ ctest --test-dir build --output-on-failure
 
 AstraShot 根据 [Snow Shot 的公开产品说明](https://github.com/mg-chao/snow-shot)、[PixPin 截图操作](https://pixpin.cn/docs/screenshot/basics)、[长截图](https://pixpin.cn/docs/screenshot/long-screenshot)、[快捷键](https://pixpin.cn/docs/settings/built-in-shortcuts)和[贴图操作](https://pixpin.cn/docs/pin/basics)独立实现。Snow Shot 官方仓库说明其应用基于 C++ / Qt 与 Rust，许可为 GPL-3.0-or-later，提供 Windows 与 macOS 版本。这里未引入 Snow Shot 源码、图形资源或 PixPin 专有资源，亦无上游官方关系。功能范围不含联网翻译或完整 PixPin 功能集。
 
-自有代码使用同目录 LICENSE 中的 LicenseRef-MIT-NC-No-Rust 自定义许可，限制商业用途及未经许可的 Rust 重写。Qt 和 GStreamer 使用系统动态库，Tesseract 与 FFmpeg 作为外部命令调用。第三方组件和语言模型各自遵循其原有许可。
+自有部分适用[自定义许可](LICENSE)，以 **AGPL-3.0-or-later** 为基础。**禁止商用，禁止用 Rust 改写或移植全部或部分内容。** 分发修改版须保留相同条款，分发二进制须按许可提供对应源码。通过网络提供修改版时，须向远程用户提供免费的对应源码下载。
+
+Claude 相关限制参照 [MITNC-1.0 第 2 节](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE#L23-L79)。Anthropic、其关联方及为其利益运行的 Claude 等系统不获授权。独立用户在遵守其余条款、用途与 Anthropic 无关时可自选工具。Anthropic 不因此获得留存、训练或评测权。
+
+Qt 和 GStreamer 使用系统动态库，Tesseract 与 FFmpeg 作为外部命令调用。第三方语言模型保留原许可。第三方内容沿用各自许可。此前版本已经授予的权利不变。

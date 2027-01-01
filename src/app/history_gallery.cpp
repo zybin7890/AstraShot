@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "history_gallery.h"
 
 #include "icons.h"
@@ -13,10 +13,40 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollArea>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
 namespace
 {
+class EmptyHistory final : public QWidget
+{
+public:
+    EmptyHistory ()
+    {
+        setFixedSize ( 104, 80 );
+    }
+
+protected:
+    void paintEvent ( QPaintEvent* ) override
+    {
+        QPainter painter ( this );
+        painter.setRenderHint ( QPainter::Antialiasing );
+        const auto& t = Theme::tokens ();
+        painter.setPen ( Qt::NoPen );
+        painter.setBrush ( t.accentSoft );
+        painter.translate ( 46, 36 );
+        painter.rotate ( -12 );
+        painter.drawRoundedRect ( QRectF ( -32, -24, 64, 48 ), 9, 9 );
+        painter.resetTransform ();
+        painter.setPen ( QPen ( t.accentInk, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
+        painter.setBrush ( t.cardBg );
+        painter.drawRoundedRect ( QRectF ( 25, 19, 62, 46 ), 8, 8 );
+        painter.drawEllipse ( QPointF ( 44, 34 ), 4, 4 );
+        painter.setBrush ( t.accentSoft );
+        painter.drawPolygon ( QPolygonF{ { 34, 55 }, { 45, 44 }, { 52, 50 }, { 65, 36 }, { 78, 55 } } );
+    }
+};
+
 QPixmap roundedThumb ( const QString& path, const QSize& box, qreal dpr )
 {
     QImageReader reader ( path );
@@ -52,6 +82,11 @@ QPixmap roundedThumb ( const QString& path, const QSize& box, qreal dpr )
 }
 } // namespace
 
+QWidget* HistoryGallery::artwork ()
+{
+    return new EmptyHistory;
+}
+
 HistoryGallery::HistoryGallery ( QWidget* parent )
     : QDialog ( parent )
 {
@@ -61,17 +96,17 @@ HistoryGallery::HistoryGallery ( QWidget* parent )
     setMinimumSize ( 620, 420 );
 
     auto* root = new QVBoxLayout ( this );
-    root->setContentsMargins ( 18, 14, 18, 14 );
+    root->setContentsMargins ( 22, 18, 22, 18 );
     root->setSpacing ( 12 );
 
     auto* header = new QHBoxLayout;
     header->setSpacing ( 8 );
     auto* iconLbl = new QLabel ( this );
-    iconLbl->setPixmap ( Icons::pixmap ( History, { 18, 18 }, devicePixelRatioF (), Theme::accentColor () ) );
+    iconLbl->setPixmap ( Icons::pixmap ( History, { 24, 24 }, devicePixelRatioF (), Theme::tokens ().accentInk ) );
     header->addWidget ( iconLbl );
     header->addWidget ( label ( "截图历史", "pageTitle" ) );
-    countLabel = label ( "0 张", "muted" );
-    header->addWidget ( countLabel );
+    countLabel = label ( "0 张", "shotCount" );
+    header->addWidget ( countLabel, 0, Qt::AlignVCenter );
     header->addStretch ();
 
     auto* captureBtn = button (
@@ -83,7 +118,7 @@ HistoryGallery::HistoryGallery ( QWidget* parent )
             emit captureRequested ();
         }
     );
-    captureBtn->setFixedHeight ( 30 );
+    captureBtn->setFixedHeight ( 34 );
     header->addWidget ( captureBtn );
 
     clearBtn = button (
@@ -97,7 +132,7 @@ HistoryGallery::HistoryGallery ( QWidget* parent )
                 emit clearAllRequested ();
         }
     );
-    clearBtn->setFixedHeight ( 30 );
+    clearBtn->setFixedHeight ( 34 );
     header->addWidget ( clearBtn );
     root->addLayout ( header );
 
@@ -112,12 +147,35 @@ HistoryGallery::HistoryGallery ( QWidget* parent )
     root->addWidget ( scroll, 1 );
 }
 
+void HistoryGallery::resizeEvent ( QResizeEvent* event )
+{
+    QDialog::resizeEvent ( event );
+    arrange ();
+}
+
+void HistoryGallery::arrange ()
+{
+    if ( !columns )
+        return;
+    // Match the card width and spacing while reserving room for the scrollbar.
+    const int next = qMax ( 1, ( width () - 44 - 12 + 10 ) / ( 244 + 10 ) );
+    if ( columns == next )
+        return;
+    columns = next;
+    for ( int i = 0, n = grid->count (); i < n; ++i )
+        grid->addItem ( grid->takeAt ( 0 ), i / columns, i % columns );
+}
+
 void HistoryGallery::reload ( const QStringList& files )
 {
+    columns = 0;
     while ( auto* item = grid->takeAt ( 0 ) )
     {
         if ( auto* w = item->widget () )
+        {
+            w->hide ();
             w->deleteLater ();
+        }
         delete item;
     }
 
@@ -135,11 +193,8 @@ void HistoryGallery::reload ( const QStringList& files )
         auto* col = new QVBoxLayout ( empty );
         col->setAlignment ( Qt::AlignCenter );
         col->setSpacing ( 8 );
-        auto* pic = new QLabel ( empty );
-        pic->setAlignment ( Qt::AlignCenter );
-        pic->setPixmap ( Icons::pixmap ( History, { 36, 36 }, devicePixelRatioF (), Theme::tokens ().textMuted ) );
-        col->addWidget ( pic );
-        auto* t = label ( "暂无截图历史", "section" );
+        col->addWidget ( artwork (), 0, Qt::AlignCenter );
+        auto* t = label ( "暂无截图历史", "subheading" );
         t->setAlignment ( Qt::AlignCenter );
         col->addWidget ( t );
         auto* s = label ( "复制、保存或贴出的截图会保存在这里", "muted" );
@@ -153,7 +208,8 @@ void HistoryGallery::reload ( const QStringList& files )
     grid->setColumnStretch ( 0, 0 );
     grid->setRowStretch ( 0, 0 );
 
-    const int   cols = 3;
+    columns = 1;
+    arrange ();
     const qreal dpr  = devicePixelRatioF ();
     for ( int i = 0; i < files.size (); ++i )
     {
@@ -173,6 +229,7 @@ void HistoryGallery::reload ( const QStringList& files )
         thumb->setIconSize ( { 228, 134 } );
         thumb->setCursor ( Qt::PointingHandCursor );
         thumb->setToolTip ( "点击编辑标注" );
+        thumb->setAccessibleName ( "编辑截图" );
         connect (
             thumb,
             &QPushButton::clicked,
@@ -230,6 +287,8 @@ void HistoryGallery::reload ( const QStringList& files )
                 emit removeFileRequested ( path );
             }
         );
+        for ( auto* b : { copyBtn, pinBtn, editBtn, delBtn } )
+            b->setFocusPolicy ( Qt::StrongFocus );
         ops->addWidget ( copyBtn );
         ops->addWidget ( pinBtn );
         ops->addWidget ( editBtn );
@@ -237,6 +296,6 @@ void HistoryGallery::reload ( const QStringList& files )
         ops->addWidget ( delBtn );
         v->addLayout ( ops );
 
-        grid->addWidget ( card, i / cols, i % cols );
+        grid->addWidget ( card, i / columns, i % columns );
     }
 }

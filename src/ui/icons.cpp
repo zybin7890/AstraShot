@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "icons.h"
 
 #include "theme.h"
 
 #include <QHash>
+#include <QIconEngine>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPainter>
@@ -15,7 +16,7 @@ namespace
 QString iconMarkup ( Icon shape, const QColor& stroke )
 {
     const QString c    = stroke.name ( QColor::HexRgb );
-    const QString w    = "1.75";
+    const QString w    = "1.8";
     const QString head = QString (
         "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
         "stroke='%1' stroke-width='%2' stroke-linecap='round' stroke-linejoin='round'>"
@@ -107,7 +108,7 @@ QString iconMarkup ( Icon shape, const QColor& stroke )
                "17l2.5-2.5'/>";
         break;
     case Pin:
-        body = "<path d='M9 4h6l-1 5 3.5 3.5v1.5H13v6l-1 1-1-1v-6H6.5v-1.5L10 9 9 4z'/>";
+        body = "<path d='M14.5 3.5l6 6M15.5 4.5L10 10l-3 1-1 1 6 6 1-1 1-3 5.5-5.5M9 15l-5.5 5.5'/>";
         break;
     case Save:
         body = "<path d='M12 4v11M7.5 11.5L12 16l4.5-4.5'/><path d='M4 17v1a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1'/>";
@@ -123,6 +124,9 @@ QString iconMarkup ( Icon shape, const QColor& stroke )
                "0 0 0 2 2h2'/>";
         break;
     case Open:
+        body = "<path d='M3 16V6a2 2 0 0 1 2-2h4l2.5 3H18a2 2 0 0 1 2 2v1H8a2 2 0 0 0-2 1.5L4 18'/>"
+               "<path d='M19 10h1.5a1 1 0 0 1 1 1.3l-2 7.2a2 2 0 0 1-2 1.5H5a2 2 0 0 1-2-2v-3'/>";
+        break;
     case FolderIcon:
         body = "<path d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z'/>";
         break;
@@ -325,6 +329,69 @@ QString iconMarkup ( Icon shape, const QColor& stroke )
 
 QMutex                  g_cacheMutex;
 QHash<QString, QPixmap> g_pixmapCache;
+
+// Rasterise once at the requested physical size. Keeping semantic colours
+// live also updates existing buttons when preferences switch theme.
+class VectorIcon final : public QIconEngine
+{
+public:
+    VectorIcon ( Icon icon, QColor ink )
+        : shape ( icon ), color ( ink )
+    {
+        const auto& p = Theme::tokens ();
+        if ( !ink.isValid () || ink == p.textPrimary )
+            role = Primary;
+        else if ( ink == p.textSecondary )
+            role = Secondary;
+        else if ( ink == p.accentInk )
+            role = Accent;
+        else if ( ink == p.danger )
+            role = Danger;
+    }
+
+    QIconEngine* clone () const override
+    {
+        return new VectorIcon ( *this );
+    }
+
+    void paint ( QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State ) override
+    {
+        const auto image = renderAt ( rect.size (), painter->device ()->devicePixelRatioF (), mode );
+        painter->drawPixmap ( rect, image );
+    }
+
+    QPixmap pixmap ( const QSize& size, QIcon::Mode mode, QIcon::State ) override
+    {
+        return renderAt ( size, 1., mode );
+    }
+
+    QPixmap scaledPixmap ( const QSize& size, QIcon::Mode mode, QIcon::State, qreal scale ) override
+    {
+#if QT_VERSION < QT_VERSION_CHECK( 6, 8, 0 )
+        return renderAt ( size / scale, scale, mode );
+#else
+        return renderAt ( size, scale, mode );
+#endif
+    }
+
+private:
+    enum Role { Literal, Primary, Secondary, Accent, Danger };
+    Icon shape;
+    QColor color;
+    Role role = Literal;
+
+    QPixmap renderAt ( QSize size, qreal scale, QIcon::Mode mode ) const
+    {
+        const auto& p = Theme::tokens ();
+        const auto ink = mode == QIcon::Disabled ? p.textMuted
+                       : role == Primary ? p.textPrimary
+                       : role == Secondary ? p.textSecondary
+                       : role == Accent ? p.accentInk
+                       : role == Danger ? p.danger
+                                        : color;
+        return Icons::pixmap ( shape, size, scale, ink );
+    }
+};
 } // namespace
 
 namespace Icons
@@ -368,11 +435,7 @@ QPixmap pixmap ( Icon shape, const QSize& logicalSize, qreal dpr, const QColor& 
 
 QIcon render ( Icon shape, const QColor& color )
 {
-    const QColor resolved = color.isValid () ? color : Theme::tokens ().textPrimary;
-    QIcon        icon;
-    for ( int s : { 16, 20, 24, 32, 48 } )
-        icon.addPixmap ( pixmap ( shape, QSize ( s, s ), 2.0, resolved ) );
-    return icon;
+    return QIcon ( new VectorIcon ( shape, color ) );
 }
 
 QIcon svg ( const QString& name, const QColor& color )

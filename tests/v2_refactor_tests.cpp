@@ -1,7 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "canvas.h"
 #include "collage.h"
 #include "history_gallery.h"
+#ifndef Q_OS_WIN
+#include "hotkeys.h"
+#endif
 #include "icons.h"
 #include "inplace_text_overlay.h"
 #include "pin_window.h"
@@ -18,12 +21,16 @@
 #include "translation_daemon.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QPainter>
+#include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -186,6 +193,124 @@ private slots:
         QVERIFY ( hits.size () >= 0 );
     }
 
+    void switchingPagesAndPreferences ()
+    {
+        Theme::apply ();
+        SettingsCenter settings;
+        settings.show ();
+        QApplication::processEvents ();
+        const auto nav = settings.findChildren<QPushButton*> ( "navItem" );
+        auto* pages = settings.findChild<QStackedWidget*> ();
+        QVERIFY ( pages );
+        QCOMPARE ( nav.size (), pages->count () );
+        for ( int index : { 1, 5, 2, 0 } )
+        {
+            QTest::mouseClick ( nav.at ( index ), Qt::LeftButton );
+            QCOMPARE ( pages->currentIndex (), index );
+            QVERIFY ( nav.at ( index )->isChecked () );
+        }
+
+        auto* toggle = pages->currentWidget ()->findChild<QCheckBox*> ();
+        QVERIFY ( toggle && !toggle->accessibleName ().isEmpty () );
+        QLabel* caption = nullptr;
+        for ( auto* item : pages->currentWidget ()->findChildren<QLabel*> () )
+            if ( item->buddy () == toggle )
+                caption = item;
+        QVERIFY ( caption && caption->isVisible () );
+        const bool before = toggle->isChecked ();
+        QTest::mouseClick ( caption, Qt::LeftButton );
+        QCOMPARE ( toggle->isChecked (), !before );
+        QCOMPARE ( QSettings ().value ( "resident" ).toBool (), !before );
+        QTest::keyClick ( toggle, Qt::Key_Space );
+        QCOMPARE ( toggle->isChecked (), before );
+        QCOMPARE ( QSettings ().value ( "resident" ).toBool (), before );
+    }
+
+#ifndef Q_OS_WIN
+    void desktopCaptureAndShortcutSettings ()
+    {
+        Theme::apply ();
+        GlobalKeys keys ( nullptr );
+        QCOMPARE ( keys.trayText ( "capture" ), QString ( "开始截图" ) );
+        QCOMPARE ( keys.trayText ( "pin" ), QString ( "剪贴板贴图" ) );
+        QCOMPARE ( keys.trayText ( "stitch" ), QString ( "长截图" ) );
+        QCOMPARE ( keys.trayText ( "record" ), QString ( "录屏" ) );
+        const auto sessionType = qgetenv ( "XDG_SESSION_TYPE" );
+        qputenv ( "XDG_SESSION_TYPE", "wayland" );
+        SettingsCenter settings ( nullptr, SettingsCenter::CapturePage, &keys );
+        if ( sessionType.isNull () )
+            qunsetenv ( "XDG_SESSION_TYPE" );
+        else
+            qputenv ( "XDG_SESSION_TYPE", sessionType );
+
+        settings.show ();
+        QApplication::processEvents ();
+        auto* chooser = settings.findChild<QCheckBox*> ( "portalOptions" );
+        QVERIFY ( chooser && chooser->isVisible () );
+        const bool old = chooser->isChecked ();
+        QTest::mouseClick ( chooser, Qt::LeftButton );
+        QCOMPARE ( QSettings ().value ( "portalOptions" ).toBool (), !old );
+        QTest::keyClick ( chooser, Qt::Key_Space );
+        QCOMPARE ( QSettings ().value ( "portalOptions" ).toBool (), old );
+
+        settings.setTrayAvailable ( false );
+        auto* tray = settings.findChild<QCheckBox*> ( "trayResident" );
+        QVERIFY ( tray && !tray->isEnabled () );
+        settings.setTrayAvailable ( true );
+        QVERIFY ( tray->isEnabled () );
+        for ( auto* item : settings.findChildren<QComboBox*> () )
+            for ( int i = 0; i < item->count (); ++i )
+                QVERIFY ( !item->itemText ( i ).contains ( "DWM" ) );
+        for ( auto* item : settings.findChildren<QLabel*> () )
+        {
+            QVERIFY ( !item->text ().contains ( "Windows 图形捕获" ) );
+            QVERIFY ( !item->text ().contains ( "实时窗口贴图" ) );
+        }
+
+        settings.showPage ( SettingsCenter::GlobalHotkeysPage );
+        auto* panel = settings.findChild<QWidget*> ( "kdeShortcuts" );
+        QVERIFY ( panel && panel->isVisible () );
+        auto* connectButton = panel->findChild<QPushButton*> ( "primary" );
+        QVERIFY ( connectButton && connectButton->isEnabled () );
+        QCOMPARE ( connectButton->text (), QString ( "连接 KDE" ) );
+        QStringList badges;
+        for ( auto* badge : panel->findChildren<QLabel*> ( "badge" ) )
+            badges.append ( badge->text () );
+        QCOMPARE ( badges, QStringList ( { "Ctrl + Alt + 1", "Ctrl + Alt + 2", "Ctrl + Alt + 3", "Ctrl + Alt + 4" } ) );
+        QSettings ().setValue ( "keys/enabled", true );
+        keys.disconnectSession ();
+        QVERIFY ( !QSettings ().value ( "keys/enabled" ).toBool () );
+        QVERIFY ( connectButton->accessibleDescription ().contains ( "已断开" ) );
+    }
+#endif
+
+    void homeShortcutsFitAtMinimumWidth ()
+    {
+        Theme::apply ();
+        Studio home ( false );
+        home.show ();
+        home.resize ( home.minimumSize () );
+        QApplication::processEvents ();
+        const auto keys = home.findChildren<QLabel*> ( "binding" );
+        QCOMPARE ( keys.size (), 4 );
+        for ( auto* key : keys )
+        {
+            auto* action = qobject_cast<QPushButton*> ( key->parentWidget () );
+            QVERIFY ( action );
+            if ( action->text () == "贴图" && PixProfile::clearedShortcut ( "Pin" ) )
+            {
+                QVERIFY ( key->isHidden () );
+                QVERIFY ( !action->toolTip ().contains ( key->text () ) );
+                continue;
+            }
+            QVERIFY ( key->isVisible () );
+            const int label = action->fontMetrics ().horizontalAdvance ( action->text () );
+            QVERIFY ( key->x () >= 12 + action->iconSize ().width () + 6 + label + 4 );
+            QVERIFY ( key->width () >= key->sizeHint ().width () );
+            QVERIFY ( action->rect ().contains ( key->geometry () ) );
+        }
+    }
+
     void renderVisualPreviews ()
     {
         Theme::apply ();
@@ -241,7 +366,7 @@ private slots:
             p.drawText (
                 QRect ( 230, 240, 600, 42 ),
                 Qt::AlignLeft | Qt::AlignVCenter,
-                "AstraShot v2.0.0 现代深色紧凑界面"
+                "项目进度"
             );
             f.setPixelSize ( 15 );
             f.setBold ( false );
@@ -250,7 +375,7 @@ private slots:
             p.drawText (
                 QRect ( 230, 290, 720, 32 ),
                 Qt::AlignLeft | Qt::AlignVCenter,
-                "Win32 DWM + UIAutomation 预选 · 原位 OCR / 翻译 / 自动马赛克"
+                "设计方案已确认，等待验收。"
             );
             p.end ();
         }
@@ -301,7 +426,7 @@ private slots:
             d->grab ().save ( outDir + "/formula-review-dark.png" );
             d->close ();
         }
-        translateText ( "AstraShot v2.1.0 modern dark compact UI preview", &host );
+        translateText ( "The design review is complete.", &host );
         if ( auto* d = host.findChild<QDialog*> ( "translation" ) )
         {
             QApplication::processEvents ();

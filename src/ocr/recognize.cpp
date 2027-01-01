@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "inplace_text_overlay.h"
 #include "pin_window.h"
 #include "profile.h"
@@ -259,7 +259,7 @@ public:
         auto* top = new QHBoxLayout;
         top->addWidget ( label ( "公式识别", "title" ) );
         top->addSpacing ( 5 );
-        top->addWidget ( label ( "本机处理", "badge" ) );
+        top->addWidget ( label ( "本机处理", "badge" ), 0, Qt::AlignVCenter );
         top->addStretch ();
         top->addWidget ( label ( "滚轮缩放原图", "hint" ) );
         box->addLayout ( top );
@@ -269,27 +269,14 @@ public:
         row->addStretch ();
         auto* picker = new QWidget;
         picker->setObjectName ( "formulaPicker" );
-        picker->setStyleSheet ( QString (
-            "QWidget#formulaPicker{background:%1;border:1px solid %2;border-radius:7px;}"
-            "QPushButton{background:transparent;color:%3;padding:4px 12px;border:none;border-radius:5px;}"
-            "QPushButton:hover{color:%4;background:%5;}"
-            "QPushButton:checked{background:%6;color:#ffffff;font-weight:600;}"
-        )
-                .arg (
-                    Theme::tokens ().surfaceBg.name (),
-                    Theme::tokens ().border.name ( QColor::HexArgb ),
-                    Theme::tokens ().textSecondary.name (),
-                    Theme::tokens ().textPrimary.name (),
-                    Theme::tokens ().hoverBg.name (),
-                    Theme::accentColor ().name ()
-                ) );
+        picker->setAttribute ( Qt::WA_StyledBackground );
         auto* bar = new QHBoxLayout ( picker );
         bar->setContentsMargins ( 3, 3, 3, 3 );
         bar->setSpacing ( 1 );
         for ( auto mode : QStringList{ "源码", "行内", "独立行" } )
         {
             const int i = modes->buttons ().size ();
-            auto*     b = new QPushButton ( mode );
+            auto*     b = button ( mode );
             b->setCheckable ( true );
             b->setAutoDefault ( false );
             b->setCursor ( Qt::PointingHandCursor );
@@ -688,14 +675,14 @@ public:
         setWindowTitle ( "AstraShot · " + title );
         setAttribute ( Qt::WA_DeleteOnClose );
         setObjectName ( "recognition" );
-        resize ( 766, 580 );
+        resize ( 820, 610 );
         auto* box = new QVBoxLayout ( this );
         box->setContentsMargins ( 22, 20, 22, 20 );
         box->setSpacing ( 12 );
         auto* top = new QHBoxLayout;
         top->addWidget ( label ( title, "title" ) );
         top->addSpacing ( 5 );
-        top->addWidget ( label ( "本机处理", "badge" ) );
+        top->addWidget ( label ( "本机处理", "badge" ), 0, Qt::AlignVCenter );
         top->addStretch ();
         auto* formula = button (
             "公式",
@@ -722,28 +709,12 @@ public:
             }
         );
         compare->setCheckable ( true );
-        compare->setStyleSheet ( QString (
-            "QPushButton{padding:6px 10px;}QPushButton:checked{color:#ffffff;background:%1;border-color:%1;}"
-        )
-                .arg ( Theme::accentColor ().name () ) );
+        compare->setObjectName ( "tabChip" );
         top->addWidget ( compare );
         top->addSpacing ( 4 );
         auto* picker = new QWidget;
         picker->setObjectName ( "picker" );
-        picker->setStyleSheet ( QString (
-            "QWidget#picker{background:%1;border:1px solid %2;border-radius:8px;}"
-            "QPushButton{background:transparent;color:%3;padding:5px 14px;border:none;border-radius:6px;}"
-            "QPushButton:hover{color:%4;background:%5;}"
-            "QPushButton:checked{background:%6;color:#ffffff;font-weight:600;}"
-        )
-                .arg (
-                    Theme::tokens ().surfaceBg.name (),
-                    Theme::tokens ().border.name ( QColor::HexArgb ),
-                    Theme::tokens ().textSecondary.name (),
-                    Theme::tokens ().textPrimary.name (),
-                    Theme::tokens ().hoverBg.name (),
-                    Theme::accentColor ().name ()
-                ) );
+        picker->setAttribute ( Qt::WA_StyledBackground );
         auto* tabs = new QHBoxLayout ( picker );
         tabs->setContentsMargins ( 3, 3, 3, 3 );
         tabs->setSpacing ( 2 );
@@ -787,6 +758,8 @@ public:
         notice->setWordWrap ( true );
         box->addWidget ( notice );
         document->setReadOnly ( true );
+        document->setAccessibleName ( "文字识别结果" );
+        document->setStyleSheet ( "QPlainTextEdit { font-size:15px; }" );
         document->setPlaceholderText ( "识别完成后可校对和复制文字" );
         document->setTabStopDistance ( 115 );
         document->document ()->setDocumentMargin ( 8 );

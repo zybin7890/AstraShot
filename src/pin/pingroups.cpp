@@ -14,18 +14,6 @@
 
 namespace
 {
-class GroupChoice final : public QComboBox
-{
-    void paintEvent ( QPaintEvent* event ) override
-    {
-        QComboBox::paintEvent ( event );
-        QPainter p ( this );
-        p.setRenderHint ( QPainter::Antialiasing );
-        p.setPen ( QPen ( QColor ( "#587985" ), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin ) );
-        p.translate ( width () - 15, height () / 2 );
-        p.drawPolyline ( QPolygonF{ { -4, -2 }, { 0, 2 }, { 4, -2 } } );
-    }
-};
 const QStringList groupColors = { "#3b82f6", "#06b6d4", "#8059cd", "#c33b72", "#c86c19", "#467b37" };
 QIcon             dot ( QColor color )
 {
@@ -205,7 +193,7 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
     panel->setObjectName ( "pinGroups" );
     panel->setWindowTitle ( "AstraShot · 贴图分组" );
     panel->setAttribute ( Qt::WA_DeleteOnClose );
-    panel->resize ( 580, 492 );
+    panel->resize ( 608, 504 );
     const bool pinEnabled = !PixProfile::clearedShortcut ( "Pin" );
     new QShortcut (
         pinEnabled ? QKeySequence ( "Ctrl+2" ) : QKeySequence (),
@@ -215,20 +203,8 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
             clipboardPin ();
         }
     );
-    panel->setStyleSheet ( QString (
-        "QComboBox::drop-down{border:none;width:25px;}"
-        "QComboBox QAbstractItemView{background:%1;color:%2;border:1px solid %3;padding:4px;"
-        "selection-background-color:%4;selection-color:%5;}"
-    )
-            .arg (
-                Theme::tokens ().cardBg.name (),
-                Theme::tokens ().textPrimary.name (),
-                Theme::tokens ().borderStrong.name ( QColor::HexArgb ),
-                Theme::tokens ().accentSoft.name ( QColor::HexArgb ),
-                Theme::tokens ().accent.name ()
-            ) );
     auto col = new QVBoxLayout ( panel );
-    col->setContentsMargins ( 20, 18, 20, 18 );
+    col->setContentsMargins ( 22, 20, 22, 20 );
     col->setSpacing ( 12 );
     auto header = new QHBoxLayout;
     header->addWidget ( label ( "贴图分组", "title" ) );
@@ -254,7 +230,7 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
     header->addWidget ( create );
     col->addLayout ( header );
     auto line   = new QHBoxLayout;
-    auto source = new GroupChoice;
+    auto source = new QComboBox;
     source->setObjectName ( "groupSource" );
     source->setMinimumContentsLength ( 9 );
     source->setSizeAdjustPolicy ( QComboBox::AdjustToMinimumContentsLengthWithIcon );
@@ -288,6 +264,8 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
             updateGroup ();
         }
     );
+    edit->setFocusPolicy ( Qt::StrongFocus );
+    remove->setFocusPolicy ( Qt::StrongFocus );
     line->addWidget ( edit );
     line->addWidget ( remove );
     line->addWidget ( freeze );
@@ -310,20 +288,23 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
     col->addLayout ( status );
     auto list = new QListWidget;
     list->setIconSize ( { 58, 40 } );
-    list->setSpacing ( 2 );
+    list->setSpacing ( 3 );
     list->setSelectionMode ( QAbstractItemView::NoSelection );
     list->setAccessibleName ( "勾选要移动的贴图" );
     list->setStyleSheet ( QString (
         "QListWidget{border:1px solid %1;background:%2;color:%3;border-radius:10px;padding:4px;}"
         "QListWidget::item{padding:6px;border-radius:6px;}"
         "QListWidget::item:hover{background:%4;}"
-        "QListWidget::indicator{width:16px;height:16px;}"
+        "QListWidget::indicator{width:15px;height:15px;border-radius:4px;border:1px solid %5;background:%2;}"
+        "QListWidget::indicator:checked{image:url(:/tick.svg);background:%6;border-color:%6;}"
     )
             .arg (
                 Theme::tokens ().border.name ( QColor::HexArgb ),
                 Theme::tokens ().cardBg.name (),
                 Theme::tokens ().textPrimary.name (),
-                Theme::tokens ().hoverBg.name ()
+                Theme::tokens ().hoverBg.name (),
+                Theme::tokens ().textMuted.name (),
+                Theme::tokens ().accent.name ()
             ) );
     col->addWidget ( list, 1 );
     auto empty = label ( pinEnabled ? "本组还没有贴图。用 Ctrl+2 贴出剪贴板内容。" : "本组还没有贴图。", "muted" );
@@ -332,7 +313,7 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
     auto actions = new QHBoxLayout;
     auto checked = label ( "", "muted" );
     actions->addWidget ( checked );
-    auto dest = new GroupChoice;
+    auto dest = new QComboBox;
     dest->setObjectName ( "groupTarget" );
     dest->setAccessibleName ( "移到其他分组" );
     dest->setMinimumContentsLength ( 10 );
@@ -473,15 +454,16 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
         auto body = new QVBoxLayout ( form );
         body->setContentsMargins ( 20, 20, 20, 20 );
         body->setSpacing ( 12 );
-        body->addWidget ( label ( editing ? "更改组名和颜色" : "新建贴图组", "section" ) );
+        body->addWidget ( label ( editing ? "更改组名和颜色" : "新建贴图组", "subheading" ) );
         auto name = new QLineEdit;
         name->setPlaceholderText ( "分组名称" );
+        name->setAccessibleName ( "分组名称" );
         name->setMaxLength ( 30 );
         if ( editing )
             name->setText ( groups[ group ].name );
         body->addWidget ( name );
         auto swatches = new QHBoxLayout;
-        swatches->setSpacing ( 11 );
+        swatches->setSpacing ( 14 );
         auto       buttons = new QButtonGroup ( form );
         const auto color = editing ? groups[ group ].color.name () : groupColors.at ( nextGroup % groupColors.size () );
         for ( int i = 0; i < groupColors.size (); ++i )
@@ -495,8 +477,8 @@ void Studio::groupManager ( PinWindow* selected, bool moveToNew )
             choice->setAccessibleName ( groupColors.at ( i ) );
             choice->setStyleSheet (
                 "QPushButton{padding:0;border-radius:16px;background:" + groupColors.at ( i )
-                + ";border:none;}"
-                  "QPushButton:checked{color:white;font-weight:700;}"
+                + ";border:2px solid transparent;}"
+                  "QPushButton:hover,QPushButton:focus{border-color:" + Theme::tokens ().textPrimary.name () + ";}"
             );
             buttons->addButton ( choice, i );
             swatches->addWidget ( choice );

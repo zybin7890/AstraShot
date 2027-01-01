@@ -193,7 +193,7 @@ VideoReplay::State::State ( VideoReplay* owner )
             ) );
     auto col = new QVBoxLayout ( w );
     col->setContentsMargins ( 0, 0, 0, 0 );
-    col->setSpacing ( 7 );
+    col->setSpacing ( 10 );
     display = new ReplayDisplay ( w );
     col->addWidget ( display, 1 );
     auto control = new QHBoxLayout;
@@ -215,6 +215,7 @@ VideoReplay::State::State ( VideoReplay* owner )
             playPause ();
         }
     );
+    play->setIcon ( glyph ( Resume ) );
     control->addWidget ( play );
     seek = new QSlider ( Qt::Horizontal );
     seek->setObjectName ( "replayTime" );
@@ -334,6 +335,7 @@ VideoReplay::State::State ( VideoReplay* owner )
     key = new QLineEdit;
     key->setObjectName ( "captionKey" );
     key->setMaxLength ( 42 );
+    key->setAccessibleName ( "按键标注" );
     key->setPlaceholderText ( "手动标注按键，如 Ctrl+S" );
     keys->addWidget ( key, 1 );
     add = makeButton (
@@ -352,6 +354,7 @@ VideoReplay::State::State ( VideoReplay* owner )
             showAt ( seek->value () );
         }
     );
+    add->setIcon ( glyph ( Plus ) );
     keys->addWidget ( add );
     QObject::connect ( key, &QLineEdit::returnPressed, add, &QPushButton::click );
     clear = makeButton (
@@ -366,6 +369,7 @@ VideoReplay::State::State ( VideoReplay* owner )
         }
     );
     clear->setToolTip ( "移除当前位置之前最近的一条按键标注" );
+    clear->setIcon ( glyph ( Minus ) );
     keys->addWidget ( clear );
     style = makeButton (
         "显示样式",
@@ -623,6 +627,7 @@ void VideoReplay::open ( const QString& file, Tracks source, const QJsonObject& 
         [ this ] ( bool playing )
         {
             d->play->setText ( playing ? "暂停" : "播放" );
+            d->play->setIcon ( glyph ( playing ? Pause : Resume ) );
         }
     );
     connect (

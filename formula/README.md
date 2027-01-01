@@ -27,4 +27,4 @@ done
 bash formula/debian.sh ./models ./dist
 ```
 
-模型文件和分词表来自 [RapidAI / RapidLaTeXOCR v0.0.0](https://github.com/RapidAI/RapidLaTeXOCR/releases/tag/v0.0.0)，上游为 [Lukas Blecher / LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR)。模型接口与预处理参考上述项目，保留其 MIT 声明。系统 ONNX Runtime 和 Qt 以动态库方式使用。AstraShot 自有代码的非商业及 Rust 改写限制不用于这些第三方材料。
+模型文件和分词表来自 [RapidAI / RapidLaTeXOCR v0.0.0](https://github.com/RapidAI/RapidLaTeXOCR/releases/tag/v0.0.0)，上游为 [Lukas Blecher / LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR)。模型接口与预处理参考上述项目，保留其 MIT 声明。系统 ONNX Runtime 和 Qt 以动态库方式使用。AstraShot 自有代码适用[项目自定义许可](../LICENSE)。第三方材料保留各自的原许可。

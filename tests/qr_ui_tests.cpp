@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "canvas.h"
 #include "qrui.h"
 #include "theme.h"
@@ -180,12 +180,15 @@ private slots:
         auto choice = panel->findChild<QComboBox*> ();
         auto body   = panel->findChild<QTextBrowser*> ( "qrBody" );
         auto visit  = panel->findChild<QPushButton*> ( "qrVisit" );
-        QVERIFY ( choice && body && visit );
+        auto copy = panel->findChild<QPushButton*> ( "qrCopy" );
+        QVERIFY ( choice && body && visit && copy );
         for ( int index : { 0, 1, 2, 3, 4, 5, 6, 7, 0 } )
         {
             choice->setCurrentIndex ( index );
             QCOMPARE ( body->toPlainText (), codes.at ( index ).text );
             QCOMPARE ( visit->isVisible (), index == 0 || index >= 6 );
+            QCOMPARE ( copy->objectName (), visit->isVisible () ? "qrCopy" : "primary" );
+            QVERIFY ( copy->isVisible () && copy->isEnabled () );
             QCOMPARE (
                 body->document ()->begin ().begin ().fragment ().charFormat ().isAnchor (),
                 visit->isVisible ()

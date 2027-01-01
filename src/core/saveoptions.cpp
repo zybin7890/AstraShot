@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "saveoptions.h"
 
 #include "avifsave.h"
@@ -8,6 +8,7 @@
 #include "theme.h"
 #include "ui.h"
 
+#include <utility>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -438,10 +439,11 @@ void edit ( QWidget* parent, const QString& folder, Rules& rules )
 {
     QDialog dialog ( parent );
     dialog.setWindowTitle ( "图片保存" );
-    dialog.resize ( 516, 410 );
+    dialog.resize ( 558, 456 );
     auto layout = new QVBoxLayout ( &dialog );
     layout->setContentsMargins ( 22, 20, 22, 20 );
-    layout->setSpacing ( 10 );
+    layout->setSpacing ( 12 );
+    layout->addWidget ( label ( "保存规则", "title" ) );
     auto ok = button (
         "确定",
         Check,
@@ -453,7 +455,14 @@ void edit ( QWidget* parent, const QString& folder, Rules& rules )
     );
     auto editor = [ & ] ( bool quick )
     {
-        layout->addWidget ( label ( quick ? "快速保存" : "手动保存", "section" ) );
+        auto* card = new QFrame;
+        card->setObjectName ( "card" );
+        auto* fields = new QVBoxLayout ( card );
+        fields->setContentsMargins ( 16, 13, 16, 13 );
+        fields->setSpacing ( 9 );
+        const QString title = quick ? "快速保存" : "手动保存";
+        fields->addWidget ( label ( title, "section" ) );
+        layout->addWidget ( card );
         auto row  = new QHBoxLayout;
         auto name = new QLineEdit ( quick ? rules.quick : rules.manual );
         name->setObjectName ( quick ? "quickName" : "manualName" );
@@ -462,10 +471,12 @@ void edit ( QWidget* parent, const QString& folder, Rules& rules )
             format->addItem ( f.title, f.suffixes.first () );
         row->addWidget ( name, 1 );
         row->addWidget ( format );
-        layout->addLayout ( row );
+        name->setAccessibleName ( title + "文件名模板" );
+        format->setAccessibleName ( title + "格式" );
+        fields->addLayout ( row );
         auto preview = label ( "", "muted" );
         preview->setSizePolicy ( QSizePolicy::Ignored, QSizePolicy::Preferred );
-        layout->addWidget ( preview );
+        fields->addWidget ( preview );
         auto update = [ &, name, format, preview, quick ]
         {
             format->setCurrentIndex ( formatOf ( name->text () ) );
@@ -488,7 +499,7 @@ void edit ( QWidget* parent, const QString& folder, Rules& rules )
             preview->setText (
                 error.isEmpty () ? preview->fontMetrics ().elidedText ( sample, Qt::ElideMiddle, 450 ) : error
             );
-            preview->setStyleSheet ( error.isEmpty () ? "" : "color:#dc594b" );
+            preview->setStyleSheet ( error.isEmpty () ? QString () : QString ( "color:%1;" ).arg ( Theme::tokens ().danger.name () ) );
             name->setProperty ( "valid", error.isEmpty () );
             bool valid = true;
             for ( auto field : dialog.findChildren<QLineEdit*> () )
@@ -506,14 +517,13 @@ void edit ( QWidget* parent, const QString& folder, Rules& rules )
             }
         );
         update ();
-        return name;
+        return std::pair{ name, fields };
     };
-    auto manual   = editor ( false );
+    auto [ manual, manualFields ] = editor ( false );
     auto remember = new QCheckBox ( "记住上次使用的扩展名" );
     remember->setChecked ( rules.remember );
-    layout->addWidget ( remember );
-    layout->addSpacing ( 8 );
-    auto quick    = editor ( true );
+    manualFields->addWidget ( remember );
+    auto [ quick, quickFields ] = editor ( true );
     auto conflict = new QHBoxLayout;
     conflict->addWidget ( label ( "如果文件存在" ) );
     auto duplicate = new QComboBox;
@@ -524,8 +534,7 @@ void edit ( QWidget* parent, const QString& folder, Rules& rules )
     auto notify = new QCheckBox ( "显示通知，点击定位文件" );
     notify->setChecked ( rules.notify );
     conflict->addWidget ( notify );
-    layout->addLayout ( conflict );
-    layout->addSpacing ( 4 );
+    quickFields->addLayout ( conflict );
     auto help = label ( "日期  $yyyy-MM-dd_HH-mm-ss$     尺寸  %width% × %height%", "hint" );
     help->setToolTip (
         "%title%   %process!%   %timestampS%   %timestampMS%   %uuid%   %uuidv7%\n"

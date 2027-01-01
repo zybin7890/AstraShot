@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "collage.h"
 
 #include "theme.h"
@@ -455,7 +455,9 @@ Collage::Editor::Editor ( Collage* dialog )
         QDialog#collage QPushButton {padding:6px 9px; border-radius:7px;}
         QDialog#collage QPushButton#primary {padding:7px 15px;}
         QDialog#collage QPushButton#icon {padding:0;}
-        QDialog#collage QPushButton#mode {padding:5px 13px; background:transparent; border:none;}
+        QDialog#collage QPushButton#mode {padding:6px 12px; background:transparent; border:1px solid transparent;}
+        QDialog#collage QPushButton#mode:hover {background:%1;}
+        QDialog#collage QPushButton#mode:focus {border-color:%2;}
         QDialog#collage QPushButton#mode:checked,QDialog#collage QPushButton#icon:checked
             {background:%1;color:%2;font-weight:600;}
         QDialog#collage QComboBox,QDialog#collage QSpinBox {padding:5px 7px; border-radius:6px;}
@@ -466,18 +468,18 @@ Collage::Editor::Editor ( Collage* dialog )
     )" )
             .arg (
                 Theme::tokens ().accentSoft.name ( QColor::HexArgb ),
-                Theme::accentColor ().name (),
+                Theme::tokens ().accentInk.name (),
                 Theme::tokens ().textPrimary.name ()
             ) );
     auto body = new QVBoxLayout ( q );
-    body->setContentsMargins ( 14, 12, 14, 14 );
+    body->setContentsMargins ( 16, 16, 16, 16 );
     body->setSpacing ( 10 );
     auto main = new QHBoxLayout;
     main->setSpacing ( 12 );
     body->addLayout ( main, 1 );
 
     left->setObjectName ( "card" );
-    left->setFixedWidth ( 199 );
+    left->setFixedWidth ( 208 );
     auto images = new QVBoxLayout ( left );
     images->setContentsMargins ( 10, 10, 10, 12 );
     auto listBar = new QHBoxLayout;

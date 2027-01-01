@@ -6,7 +6,7 @@
 #include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
-#include <QDialog>
+#include <QFrame>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QUuid>
@@ -26,8 +26,8 @@ struct Action
 const Action actions[] = {
     { "capture", "开始截图", "CTRL+ALT+1", Focus },
     { "pin", "剪贴板贴图", "CTRL+ALT+2", Pin },
-    { "stitch", "拼接长图", "CTRL+ALT+3", Join },
-    { "record", "短录屏", "CTRL+ALT+4", Record }
+    { "stitch", "长截图", "CTRL+ALT+3", Join },
+    { "record", "录屏", "CTRL+ALT+4", Record }
 };
 QString token ()
 {
@@ -211,7 +211,7 @@ void GlobalKeys::update ( const ShortcutList& list )
         if ( !known ( id ) )
             continue;
         const auto text = properties.value ( "trigger_description" ).toString ();
-        keys.insert ( id, text.isEmpty () ? "未分配" : text );
+        keys.insert ( id, text );
     }
     if ( keys.isEmpty () )
         return fail ( "尚未分配快捷键。请在 KDE 设置中选择按键。" );
@@ -221,7 +221,7 @@ void GlobalKeys::update ( const ShortcutList& list )
 }
 void GlobalKeys::trigger ( const QDBusObjectPath& handle, const QString& name, qulonglong, const QVariantMap& )
 {
-    if ( handle.path () == session && !session.isEmpty () && keys.contains ( name ) )
+    if ( handle.path () == session && !session.isEmpty () && !keys.value ( name ).isEmpty () )
         emit activated ( name );
 }
 void GlobalKeys::shortcutsChanged ( const QDBusObjectPath& handle, const ShortcutList& list )
@@ -237,81 +237,115 @@ void GlobalKeys::sessionClosed ( const QVariantMap& )
         fail ( "KDE 已结束快捷键会话，可重新连接。" );
     }
 }
-void GlobalKeys::settings ( QWidget* parent )
+QString GlobalKeys::trayText ( const QString& id ) const
 {
-    QDialog dlg ( parent );
-    dlg.setWindowTitle ( "全局快捷键" );
-    dlg.setMinimumWidth ( 454 );
-    auto col = new QVBoxLayout ( &dlg );
-    col->setContentsMargins ( 24, 22, 24, 20 );
+    for ( const auto& action : actions )
+        if ( action.id == id )
+        {
+            const auto binding = keys.value ( id );
+            return binding.isEmpty () ? action.title : action.title + "\t" + binding;
+        }
+    return {};
+}
+
+void GlobalKeys::disconnectSession ()
+{
+    QSettings ().setValue ( "keys/enabled", false );
+    close ();
+    note = "已断开。AstraShot 将不再响应全局快捷键。";
+    emit changed ();
+}
+
+QWidget* GlobalKeys::settingsPanel ()
+{
+    // The connection belongs to Studio. Reopening Settings must not start another session.
+    auto* panel = new QWidget;
+    panel->setObjectName ( "kdeShortcuts" );
+    auto* col = new QVBoxLayout ( panel );
+    col->setContentsMargins ( 0, 0, 0, 0 );
     col->setSpacing ( 14 );
-    col->addWidget ( label ( "全局快捷键", "title" ) );
-    auto desc = label ( "AstraShot 运行时，在其他窗口也能截图、贴图和打开录屏面板。", "muted" );
-    desc->setWordWrap ( true );
-    col->addWidget ( desc );
-    QMap<QString, QLabel*> badges;
-    for ( const auto& a : actions )
-    {
-        auto line = new QHBoxLayout;
-        auto icon = label ( "" );
-        icon->setPixmap ( glyph ( a.icon, QColor ( "#09796e" ) ).pixmap ( 20, 20 ) );
-        line->addWidget ( icon );
-        line->addSpacing ( 5 );
-        line->addWidget ( label ( a.title ) );
-        line->addStretch ();
-        auto badge = label ( "" );
-        badge->setTextFormat ( Qt::PlainText );
-        badge->setStyleSheet ( "QLabel { color:#24595c; background:#e0f4f0; padding:5px 12px; border-radius:7px; }" );
-        badges.insert ( a.id, badge );
-        line->addWidget ( badge );
-        col->addLayout ( line );
-    }
-    auto status = label ( "", "muted" );
+
+    auto* connection = new QFrame;
+    connection->setObjectName ( "settingsCard" );
+    auto* row = new QHBoxLayout ( connection );
+    row->setContentsMargins ( 18, 15, 18, 15 );
+    row->setSpacing ( 16 );
+    auto* text   = new QVBoxLayout;
+    auto* title  = label ( "", "section" );
+    auto* status = label ( "", "muted" );
     status->setWordWrap ( true );
     status->setTextFormat ( Qt::PlainText );
-    col->addWidget ( status );
-    auto row    = new QHBoxLayout;
-    auto toggle = button (
+    text->setSpacing ( 5 );
+    text->addWidget ( title );
+    text->addWidget ( status );
+    row->addLayout ( text, 1 );
+    auto* toggle = button (
         "连接 KDE",
-        Settings,
+        GlobalKeyIcon,
         "primary",
         [ this ]
         {
             if ( request.isEmpty () && session.isEmpty () )
-            {
-                begin ( false );
-                return;
-            }
-            QSettings ().setValue ( "keys/enabled", false );
-            close ();
-            note = "已断开。AstraShot 将不再响应全局快捷键。";
-            emit changed ();
+                return begin ( false );
+            disconnectSession ();
         }
     );
-    row->addWidget ( toggle );
-    row->addStretch ();
-    row->addWidget ( button (
-        "完成",
-        Check,
-        "",
-        [ & ]
-        {
-            dlg.accept ();
-        }
-    ) );
-    col->addLayout ( row );
-    auto refresh = [ & ]
+    toggle->setMinimumSize ( 124, 36 );
+    row->addWidget ( toggle, 0, Qt::AlignVCenter );
+    col->addWidget ( connection );
+
+    auto* heading = label ( "", "section" );
+    col->addWidget ( heading );
+    auto* card = new QFrame;
+    card->setObjectName ( "settingsCard" );
+    auto* shortcuts = new QVBoxLayout ( card );
+    shortcuts->setContentsMargins ( 18, 5, 18, 5 );
+    shortcuts->setSpacing ( 0 );
+    QMap<QString, QLabel*> badges;
+    for ( const auto& action : actions )
     {
-        for ( const auto& a : actions )
+        if ( !badges.isEmpty () )
         {
-            auto hint = a.preferred.toLower ();
-            hint.replace ( "ctrl", "Ctrl" ).replace ( "alt", "Alt" ).replace ( "+", " + " );
-            badges[ a.id ]->setText ( keys.isEmpty () ? hint : keys.value ( a.id, "未分配" ) );
+            auto* rule = new QFrame;
+            rule->setObjectName ( "settingsDivider" );
+            shortcuts->addWidget ( rule );
         }
-        status->setText ( note.isEmpty () ? "以上为建议按键。只有在 KDE 中确认后才生效。" : note );
-        toggle->setText ( !request.isEmpty () ? "取消连接" : session.isEmpty () ? "连接 KDE" : "断开连接" );
+        auto* line = new QHBoxLayout;
+        line->setContentsMargins ( 0, 11, 0, 11 );
+        line->setSpacing ( 12 );
+        auto* icon = label ( "" );
+        icon->setPixmap ( glyph ( action.icon ).pixmap ( QSize ( 18, 18 ), panel->devicePixelRatioF () ) );
+        line->addWidget ( icon );
+        line->addWidget ( label ( action.title ), 1 );
+        auto* badge = label ( "", "badge" );
+        badge->setTextFormat ( Qt::PlainText );
+        badge->setAccessibleDescription ( action.title );
+        badges.insert ( action.id, badge );
+        line->addWidget ( badge );
+        shortcuts->addLayout ( line );
+    }
+    col->addWidget ( card );
+    auto* hint = label ( "全局快捷键在 AstraShot 运行时生效。窗口内的操作可在「内置快捷键」中设置。", "muted" );
+    hint->setWordWrap ( true );
+    col->addWidget ( hint );
+    auto refresh = [ this, badges, heading, title, status, toggle ]
+    {
+        const bool pending   = !request.isEmpty ();
+        const bool connected = !session.isEmpty () && !pending;
+        title->setText ( pending ? "正在连接 KDE" : connected ? "KDE 已连接" : "KDE 全局快捷键" );
+        status->setText ( note.isEmpty () ? "连接后，在 KDE 窗口中确认要启用的按键。" : note );
+        toggle->setText ( pending ? "取消连接" : connected ? "断开连接" : "连接 KDE" );
+        toggle->setAccessibleDescription ( status->text () );
+        heading->setText ( connected ? "当前按键" : "建议按键" );
+        for ( const auto& action : actions )
+        {
+            auto preferred = action.preferred.toLower ();
+            preferred.replace ( "ctrl", "Ctrl" ).replace ( "alt", "Alt" ).replace ( "+", " + " );
+            const auto binding = keys.value ( action.id );
+            badges[ action.id ]->setText ( !connected ? preferred : binding.isEmpty () ? "未分配" : binding );
+        }
     };
-    connect ( this, &GlobalKeys::changed, &dlg, refresh );
+    connect ( this, &GlobalKeys::changed, panel, refresh );
     refresh ();
-    dlg.exec ();
+    return panel;
 }

@@ -29,8 +29,8 @@ public:
     explicit GlobalKeys ( QObject* parent );
     ~GlobalKeys () override;
     void restore ();
-    void settings ( QWidget* parent );
 #ifdef Q_OS_WIN
+    void settings ( QWidget* parent );
     static bool showOnTray ( const QString& id, bool fallback );
     bool        othersDisabled () const
     {
@@ -41,6 +41,10 @@ public:
     {
         return note;
     }
+#else
+    QWidget* settingsPanel ();
+    QString  trayText ( const QString& id ) const;
+    void     disconnectSession ();
 #endif
 signals:
     void activated ( QString command );

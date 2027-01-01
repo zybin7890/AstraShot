@@ -18,7 +18,6 @@ const QStringList usage = {
     "点选或框选多个区域，按 Alt 减选，Enter 完成"
 };
 const Icon   symbols[] = { Box, FreeSelect, PolygonSelect, RegionsSelect };
-const QColor activeInk ( "#FFFFFF" ), normalInk ( "#DFE8EE" );
 } // namespace
 
 void Canvas::buildSelectionTools ()
@@ -27,27 +26,13 @@ void Canvas::buildSelectionTools ()
     modeBar->setObjectName ( "cropModes" );
     modeBar->setAccessibleName ( "截图模式" );
     modeBar->setAttribute ( Qt::WA_NoMousePropagation );
-    modeBar->setStyleSheet ( QString (
-        "#cropModes {background:rgba(24,27,33,246);border:1px solid rgba(255,255,255,26);border-radius:8px;}"
-        "#cropModes QPushButton{border:0; background:transparent; color:#e5e9f0; padding:0; border-radius:5px;"
-        " font-size:12px; font-weight:500;}"
-        "#cropModes QPushButton:hover{background:rgba(255,255,255,20);}"
-        "#cropModes QPushButton:checked{background:rgba(%1,%2,%3,64);color:#ffffff;}"
-        "#cropModes QPushButton#finishCrop:enabled{background:%4;color:white;}"
-        "#cropModes QPushButton#finishCrop:hover{background:%5;}"
-        "#cropModes QPushButton#subtractCrop:checked{background:#7f1d1d;color:#fecaca;}"
-        "#cropModes QPushButton:disabled{color:#64748b;background:transparent;}"
-    )
-            .arg ( Theme::accentColor ().red () )
-            .arg ( Theme::accentColor ().green () )
-            .arg ( Theme::accentColor ().blue () )
-            .arg ( Theme::accentColor ().name (), Theme::accentColor ().darker ( 112 ).name () ) );
     auto row = new QHBoxLayout ( modeBar );
     row->setContentsMargins ( 6, 6, 6, 6 );
     row->setSpacing ( 3 );
     auto make = [ this, row ] ( QString text, QString name, QString tip, Icon symbol )
     {
-        auto b = new QPushButton ( glyph ( symbol, normalInk ), text, modeBar );
+        auto b = button ( text, modeBar );
+        b->setIcon ( glyph ( symbol ) );
         b->setObjectName ( name );
         b->setToolTip ( tip );
         b->setAccessibleName ( text );
@@ -85,7 +70,7 @@ void Canvas::buildSelectionTools ()
         this,
         [ this ] ( bool enabled )
         {
-            subtract->setIcon ( glyph ( Minus, enabled ? QColor ( "#662f22" ) : normalInk ) );
+            subtract->setIcon ( glyph ( Minus, enabled ? Theme::tokens ().danger : Theme::tokens ().textPrimary ) );
             update ();
         }
     );
@@ -123,13 +108,6 @@ void Canvas::buildSelectionTools ()
     slider->setAccessibleName ( "圆角半径" );
     slider->setFocusPolicy ( Qt::NoFocus );
     slider->setFixedWidth ( 121 );
-    slider->setStyleSheet ( QString (
-        "QSlider::groove:horizontal{height:3px;background:#3a404c;border-radius:1.5px;}"
-        "QSlider::sub-page:horizontal{background:%1;border-radius:1.5px;}"
-        "QSlider::handle:horizontal{width:12px;margin:-4.5px 0;border-radius:6px;background:#ffffff;border:1px solid "
-        "%1;}"
-    )
-            .arg ( Theme::accentColor ().name () ) );
     cornerEdit = new QSpinBox;
     cornerEdit->setObjectName ( "cropRadius" );
     cornerEdit->setAccessibleName ( "截图圆角半径" );
@@ -175,11 +153,11 @@ void Canvas::buildSelectionTools ()
             this,
             [ this, i ] ( bool on )
             {
-                modeButtons[ i ]->setIcon ( glyph ( symbols[ i ], on ? activeInk : normalInk ) );
+                modeButtons[ i ]->setIcon ( glyph ( symbols[ i ], on ? Theme::tokens ().accentInk : Theme::tokens ().textPrimary ) );
             }
         );
     }
-    modeButtons.first ()->setIcon ( glyph ( Box, activeInk ) );
+    modeButtons.first ()->setIcon ( glyph ( Box, Theme::tokens ().accentInk ) );
 }
 
 void Canvas::positionSelectionTools ()

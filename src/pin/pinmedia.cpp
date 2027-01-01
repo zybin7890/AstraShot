@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "dynamicpin.h"
 #include "profile.h"
 #include "saveoptions.h"
 #include "shortcut_registry.h"
 #include "studio.h"
+#include "theme.h"
 #include "windowpin.h"
 
 #include <QApplication>
@@ -261,9 +262,10 @@ void PinWindow::drawMediaStatus ( QPainter& p ) const
     text          = fm.elidedText ( text, Qt::ElideRight, int ( box.width () - 22 ) );
     QRectF badge ( box.left (), box.bottom () - 25, fm.horizontalAdvance ( text ) + 22, 25 );
     p.setPen ( Qt::NoPen );
-    p.setBrush ( QColor ( 13, 21, 30, 215 ) );
-    p.drawRoundedRect ( badge, 8, 8 );
-    p.setPen ( streamMessage.isEmpty () ? QColor ( "#e3f5f4" ) : QColor ( "#ffda9d" ) );
+    p.setBrush ( Theme::tokens ().toolbarBg );
+    p.setPen ( Theme::tokens ().borderStrong );
+    p.drawRoundedRect ( badge, 7, 7 );
+    p.setPen ( streamMessage.isEmpty () ? Theme::tokens ().textPrimary : Theme::tokens ().warning );
     p.drawText ( badge, Qt::AlignCenter, text );
     p.restore ();
 }

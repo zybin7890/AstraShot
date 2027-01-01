@@ -12,6 +12,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QRegularExpression>
+#include <QStyle>
 #include <QtConcurrentRun>
 #include <QTextBrowser>
 #include <QToolTip>
@@ -122,21 +123,22 @@ public:
         setAttribute ( Qt::WA_DeleteOnClose );
         setWindowTitle ( "AstraShot · 二维码" );
         setWindowModality ( Qt::WindowModal );
-        setMinimumSize ( 388, 252 );
-        resize ( 454, 294 );
+        setMinimumSize ( 390, 220 );
+        resize ( 474, 254 );
         auto layout = new QVBoxLayout ( this );
         layout->setContentsMargins ( 20, 18, 20, 18 );
-        layout->setSpacing ( 14 );
+        layout->setSpacing ( 16 );
         auto heading = new QHBoxLayout;
         heading->setSpacing ( 12 );
-        preview = label ( "" );
+        preview = label ( "", "qrPreview" );
         preview->setFixedSize ( 54, 54 );
         preview->setAlignment ( Qt::AlignCenter );
-        preview->setPixmap ( glyph ( QrScan, Theme::accentColor () ).pixmap ( 32, 32 ) );
+        preview->setPixmap ( Icons::pixmap ( QrScan, { 30, 30 }, devicePixelRatioF (), Theme::tokens ().accentInk ) );
         heading->addWidget ( preview );
         auto text = new QVBoxLayout;
-        text->setSpacing ( 3 );
-        title = label ( "正在识别二维码…", "section" );
+        text->setSpacing ( 4 );
+        text->setAlignment ( Qt::AlignVCenter );
+        title = label ( "正在识别二维码…", "subheading" );
         hint  = label ( "本机识别", "muted" );
         text->addWidget ( title );
         text->addWidget ( hint );
@@ -144,7 +146,7 @@ public:
         choice = new QrChoice;
         choice->setCursor ( Qt::PointingHandCursor );
         choice->setAccessibleName ( "选择二维码" );
-        choice->setMinimumWidth ( 96 );
+        choice->setMinimumSize ( 96, 34 );
         choice->hide ();
         heading->addWidget ( choice );
         layout->addLayout ( heading );
@@ -158,6 +160,7 @@ public:
         body->setWordWrapMode ( QTextOption::WrapAnywhere );
         layout->addWidget ( body, 1 );
         auto footer = new QHBoxLayout;
+        footer->setSpacing ( 9 );
         link        = button (
             "打开链接",
             Open,
@@ -168,12 +171,10 @@ public:
                     failed ();
             }
         );
-        link->setIcon ( webLinkIcon ( Theme::tokens ().textPrimary ) );
+        link->setIcon ( webLinkIcon ( Qt::white ) );
         link->setObjectName ( "qrVisit" );
         connect ( body, &QTextBrowser::anchorClicked, link, &QPushButton::click );
         link->hide ();
-        footer->addWidget ( link );
-        footer->addStretch ();
         footer->addWidget ( button (
             "关闭",
             Close,
@@ -183,6 +184,7 @@ public:
                 close ();
             }
         ) );
+        footer->addStretch ();
         copy = button (
             "复制内容",
             Copy,
@@ -194,12 +196,13 @@ public:
                     return;
                 qApp->clipboard ()->setText ( values.at ( index ).text );
                 copy->setText ( "已复制" );
-                copy->setIcon ( glyph ( Check, Qt::white ) );
+                copy->setIcon ( glyph ( Check, url.isEmpty () ? QColor ( Qt::white ) : Theme::tokens ().success ) );
             }
         );
         copy->setMinimumWidth ( 104 );
         copy->setEnabled ( false );
         footer->addWidget ( copy );
+        footer->addWidget ( link );
         layout->addLayout ( footer );
         connect (
             choice,
@@ -262,7 +265,16 @@ private:
         const auto& code = values.at ( i );
         const auto  area = code.corners.boundingRect ().toAlignedRect ().intersected ( image.rect () );
         if ( !area.isEmpty () )
-            preview->setPixmap ( QPixmap::fromImage ( image.copy ( area ).scaled ( 50, 50, Qt::KeepAspectRatio ) ) );
+        {
+            const qreal ratio = devicePixelRatioF ();
+            auto thumb = QPixmap::fromImage ( image.copy ( area ).scaled ( QSize ( 44, 44 ) * ratio, Qt::KeepAspectRatio ) );
+            thumb.setDevicePixelRatio ( ratio );
+            preview->setPixmap ( thumb );
+        }
+        else
+            preview->setPixmap ( Icons::pixmap ( QrScan, { 30, 30 }, devicePixelRatioF (), Theme::tokens ().accentInk ) );
+        preview->setObjectName ( area.isEmpty () ? "qrPreview" : "qrThumbnail" );
+        preview->style ()->polish ( preview );
         url = webAddress ( code.text );
         link->setVisible ( !url.isEmpty () );
         link->setDefault ( !url.isEmpty () );
@@ -278,7 +290,7 @@ private:
         {
             style.setAnchor ( true );
             style.setAnchorHref ( url.toString ( QUrl::FullyEncoded ) );
-            style.setForeground ( Theme::isDark () ? QColor ( "#93c5fd" ) : QColor ( "#1d4ed8" ) );
+            style.setForeground ( Theme::tokens ().accentInk );
             style.setFontUnderline ( true );
         }
         QTextCursor cursor ( body->document () );
@@ -287,7 +299,9 @@ private:
         body->setTextCursor ( cursor );
         body->setToolTip ( url.isEmpty () ? QString () : url.toDisplayString () );
         copy->setText ( "复制内容" );
-        copy->setIcon ( glyph ( Copy, Qt::white ) );
+        copy->setIcon ( glyph ( Copy, url.isEmpty () ? QColor ( Qt::white ) : Theme::tokens ().textPrimary ) );
+        copy->setObjectName ( url.isEmpty () ? "primary" : "qrCopy" );
+        copy->style ()->polish ( copy );
     }
 
 public:
@@ -322,18 +336,7 @@ SelectionQr::SelectionQr ( QWidget* parent, std::function<QImage ()> source )
     );
     chip->setParent ( owner );
     chip->setFocusPolicy ( Qt::NoFocus );
-    chip->setIcon ( glyph ( QrScan, Qt::white ) );
-    chip->setStyleSheet ( QString (
-        "QPushButton#qrResult{color:white;background:%1;border:1px solid %2;"
-        "border-radius:7px;padding:5px 10px;font-size:12px;font-weight:600;}"
-        "QPushButton#qrResult:hover{background:%3;}QPushButton#qrResult:pressed{background:%4;}"
-    )
-            .arg (
-                Theme::accentColor ().name (),
-                Theme::accentColor ().lighter ( 120 ).name (),
-                Theme::accentColor ().lighter ( 110 ).name (),
-                Theme::accentColor ().darker ( 115 ).name ()
-            ) );
+    chip->setIcon ( glyph ( QrScan, Theme::tokens ().accentInk ) );
     chip->setToolTip ( "查看二维码内容  Shift+D\n切换自动识别  Q" );
     chip->hide ();
     jump = button (
@@ -355,12 +358,6 @@ SelectionQr::SelectionQr ( QWidget* parent, std::function<QImage ()> source )
     jump->setParent ( owner );
     jump->setFocusPolicy ( Qt::NoFocus );
     jump->setIcon ( webLinkIcon ( Qt::white ) );
-    jump->setStyleSheet ( QString (
-        "QPushButton#qrJump{color:white;background:#222731;border:1px solid #555f72;"
-        "border-radius:7px;padding:5px 10px;font-size:12px;font-weight:600;}"
-        "QPushButton#qrJump:hover{background:#364154;}"
-        "QPushButton#qrJump:pressed{background:#141922;}"
-    ) );
     jump->hide ();
     delay.setSingleShot ( true );
     connect (

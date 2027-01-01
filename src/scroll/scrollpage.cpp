@@ -64,7 +64,7 @@ StitchDirection::StitchDirection ( const QString& id, std::function<void ( Stitc
     auto group = new QButtonGroup ( this );
     auto add   = [ & ] ( bool across )
     {
-        auto b = new QPushButton ( across ? "横向" : "纵向" );
+        auto b = button ( across ? "横向" : "纵向" );
         b->setObjectName ( id + ( across ? "Horizontal" : "Vertical" ) );
         b->setToolTip ( across ? "向右滚动，拼接同高画面" : "向下滚动，拼接同宽画面" );
         b->setCursor ( Qt::PointingHandCursor );
@@ -74,16 +74,18 @@ StitchDirection::StitchDirection ( const QString& id, std::function<void ( Stitc
         b->setStyleSheet ( QString (
             "QPushButton{border-radius:7px;outline:none;font-size:12px;padding:0;color:%1;background:%2;border:1px "
             "solid %3;}"
-            "QPushButton:checked{color:#ffffff;background:%4;border-color:%4;font-weight:600;}"
+            "QPushButton:hover{background:%6;}"
+            "QPushButton:checked{color:%4;background:%6;border-color:transparent;font-weight:600;}"
             "QPushButton:disabled:!checked{color:%5;}"
-            "QPushButton:focus{border:2px solid %4;}"
+            "QPushButton:focus{border:1px solid %4;}"
         )
                 .arg (
                     Theme::tokens ().textSecondary.name (),
                     Theme::tokens ().surfaceBg.name (),
                     Theme::tokens ().border.name ( QColor::HexArgb ),
-                    Theme::accentColor ().name (),
-                    Theme::tokens ().textMuted.name ()
+                    Theme::tokens ().accentInk.name (),
+                    Theme::tokens ().textMuted.name (),
+                    Theme::tokens ().accentSoft.name ( QColor::HexArgb )
                 ) );
         auto makeArrow = [ across ] ( const QColor& color )
         {
@@ -103,8 +105,8 @@ StitchDirection::StitchDirection ( const QString& id, std::function<void ( Stitc
             arrows.setDevicePixelRatio ( 2 );
             return QIcon ( arrows );
         };
-        const QIcon activeIcon = makeArrow ( Qt::white );
-        const QIcon idleIcon   = makeArrow ( Theme::accentColor () );
+        const QIcon activeIcon = makeArrow ( Theme::tokens ().accentInk );
+        const QIcon idleIcon   = makeArrow ( Theme::tokens ().textSecondary );
         b->setIcon ( idleIcon );
         b->setIconSize ( { 15, 15 } );
         connect (
@@ -279,7 +281,7 @@ ScrollPage::ScrollPage ( QWidget* parent, Source provider )
     badge     = label ( "", "badge" );
     top->addWidget ( title );
     top->addStretch ();
-    top->addWidget ( badge );
+    top->addWidget ( badge, 0, Qt::AlignVCenter );
     side->addLayout ( top );
     summary = label ( "", "section" );
     side->addWidget ( summary );
@@ -1136,7 +1138,7 @@ void ScrollPage::updateState ( State next )
     case Paused:
         badge->setText ( "已暂停" );
         message->setText ( scrollWarning );
-        badge->setStyleSheet ( "background:rgba(245,158,11,0.18);color:#fbbf24;border-radius:5px;padding:3px 8px;" );
+        badge->setStyleSheet ( QString ( "background:rgba(221,151,35,32);color:%1;" ).arg ( Theme::tokens ().warning.name () ) );
         primary->setText ( "继续拼接" );
         primary->setIcon ( glyph ( Resume, Qt::white ) );
         help->setText ( "暂停时不拼接新画面，共享仍连接。停止或导出将结束共享。" );

@@ -400,13 +400,13 @@ Recorder::Recorder ( QRect crop, QSize source, FrameSource provider, std::unique
     setWindowFlag ( Qt::WindowMinimizeButtonHint );
     auto layout = new QVBoxLayout ( this );
     layout->setContentsMargins ( 18, 16, 18, 16 );
-    layout->setSpacing ( 11 );
+    layout->setSpacing ( 13 );
     auto header = new QHBoxLayout;
     heading     = label ( "录屏", "title" );
     badge       = label ( "仅画面", "badge" );
     header->addWidget ( heading );
     header->addStretch ();
-    header->addWidget ( badge );
+    header->addWidget ( badge, 0, Qt::AlignVCenter );
     header->addWidget ( actionButton (
         Minus,
         "最小化控制窗",
@@ -417,22 +417,27 @@ Recorder::Recorder ( QRect crop, QSize source, FrameSource provider, std::unique
     ) );
     layout->addLayout ( header );
 
-    intro = new QWidget;
-    intro->setObjectName ( "strip" );
-    intro->setAttribute ( Qt::WA_StyledBackground );
-    auto card = new QVBoxLayout ( intro );
-    card->setContentsMargins ( 16, 17, 16, 17 );
-    auto icon = label ( "" );
-    icon->setPixmap ( glyph ( Record, "#e35255" ).pixmap ( 42, 42 ) );
-    card->addWidget ( icon, 0, Qt::AlignCenter );
-    card->addWidget ( label ( "选好画面，再开始录制", "section" ), 0, Qt::AlignCenter );
+    intro = new QFrame;
+    intro->setObjectName ( "recordIntro" );
+    auto card = new QHBoxLayout ( intro );
+    card->setContentsMargins ( 16, 18, 14, 18 );
+    card->setSpacing ( 12 );
+    auto icon = label ( "", "recordSymbol" );
+    icon->setFixedSize ( 44, 44 );
+    icon->setAlignment ( Qt::AlignCenter );
+    icon->setPixmap ( Icons::pixmap ( Record, { 27, 27 }, devicePixelRatioF (), Theme::tokens ().danger ) );
+    card->addWidget ( icon );
+    auto info = new QVBoxLayout;
+    info->setSpacing ( 4 );
+    info->addWidget ( label ( "选好画面，再开始录制", "section" ) );
     auto sourceHint = label (
         synthetic                ? "测试图像 · 不访问桌面"
         : Capture::usesPortal () ? "由 KDE 选择共享的屏幕或窗口"
                                  : "使用鼠标所在的屏幕",
         "muted"
     );
-    card->addWidget ( sourceHint, 0, Qt::AlignCenter );
+    info->addWidget ( sourceHint );
+    card->addLayout ( info, 1 );
     auto open = button (
         "打开本地录屏",
         Open,
@@ -443,8 +448,9 @@ Recorder::Recorder ( QRect crop, QSize source, FrameSource provider, std::unique
         }
     );
     open->setAutoDefault ( false );
-    open->setStyleSheet ( "QPushButton{padding:5px 10px;}" );
-    card->addWidget ( open, 0, Qt::AlignCenter );
+    open->setObjectName ( "recordOpen" );
+    open->setIcon ( glyph ( Open, Theme::tokens ().accentInk ) );
+    card->addWidget ( open );
     layout->addWidget ( intro );
 
     preview = new RegionPreview;
@@ -484,7 +490,7 @@ Recorder::Recorder ( QRect crop, QSize source, FrameSource provider, std::unique
     options       = new QWidget;
     auto settings = new QVBoxLayout ( options );
     settings->setContentsMargins ( 0, 0, 0, 0 );
-    settings->setSpacing ( 9 );
+    settings->setSpacing ( 12 );
     auto secondRow = new QHBoxLayout, last = new QHBoxLayout;
     for ( auto row : { secondRow, last } )
     {
@@ -561,7 +567,7 @@ Recorder::Recorder ( QRect crop, QSize source, FrameSource provider, std::unique
     layout->addWidget ( explanation );
     detail = label ( "", "muted" );
     detail->setWordWrap ( true );
-    detail->setStyleSheet ( Theme::isDark () ? "color:#f87171;" : "color:#dc2626;" );
+    detail->setStyleSheet ( QString ( "color:%1;" ).arg ( Theme::tokens ().danger.name () ) );
     layout->addWidget ( detail );
     auto controls = new QHBoxLayout;
     cancel        = button (
@@ -793,14 +799,14 @@ void Recorder::setStage ( Stage s )
             "QProgressBar::chunk{background:%2;border-radius:2px;}"
         )
                 .arg (
-                    Theme::tokens ().surfaceBg.name (),
-                    s == Paused ? QStringLiteral ( "#f59e0b" ) : Theme::accentColor ().name ()
+                    Theme::tokens ().pressedBg.name (),
+                    s == Paused ? Theme::tokens ().warning.name () : Theme::tokens ().accent.name ()
                 ) );
         progress->setValue ( int ( elapsed * 1000 / limit ) );
-        badge->setStyleSheet (
-            s == Paused ? "background:rgba(245,158,11,0.18);color:#fbbf24;border-radius:5px;padding:3px 8px;"
-                        : "background:rgba(239,68,68,0.18);color:#f87171;border-radius:5px;padding:3px 8px;"
-        );
+        badge->setStyleSheet ( QString ( "background:%1;color:%2;font-weight:600;" )
+                .arg ( s == Paused ? QStringLiteral ( "rgba(221,151,35,32)" )
+                                   : Theme::tokens ().dangerSoft.name ( QColor::HexArgb ),
+                       s == Paused ? Theme::tokens ().warning.name () : Theme::tokens ().danger.name () ) );
         explanation->setText (
             s == Paused ? ( selected == Source::Silent ? "共享仍连接，暂停期间不采样。按空格继续录制。"
                                                        : "已断开采音，屏幕共享仍连接。按空格继续录制。" )
@@ -844,10 +850,10 @@ void Recorder::setStage ( Stage s )
         + ( active && selected != Source::Silent ? "  " + soundLabel () : QString () )
     );
     layout ()->activate ();
-    const int width = s == Ready && replay                           ? 700
+    const int width = s == Ready && replay                           ? 748
                     : s == Preview                                   ? 620
                     : compact || ( directSelection && s == Waiting ) ? 396
-                                                                     : 488;
+                                                                     : 514;
     const int height =
         layout ()->hasHeightForWidth () ? layout ()->totalHeightForWidth ( width ) : layout ()->sizeHint ().height ();
     resize ( width, ( s == Ready && replay ) || s == Preview ? qMax ( 580, height ) : height );

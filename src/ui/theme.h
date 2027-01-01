@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #pragma once
 #include <QColor>
 #include <QString>
@@ -32,6 +32,7 @@ struct PaletteTokens
     QColor accentHover;
     QColor accentPressed;
     QColor accentSoft;
+    QColor accentInk;
     QColor danger;
     QColor dangerSoft;
     QColor success;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "translate.h"
 
 #include "profile.h"
@@ -371,7 +371,7 @@ public:
         auto* top = new QHBoxLayout;
         top->addWidget ( label ( "翻译", "title" ) );
         top->addSpacing ( 3 );
-        top->addWidget ( label ( "离线", "badge" ) );
+        top->addWidget ( label ( "离线", "badge" ), 0, Qt::AlignVCenter );
         top->addStretch ();
         select = button (
             "语言",
@@ -424,16 +424,9 @@ public:
             }
         );
         copy->setObjectName ( "copyTranslation" );
-        copy->setStyleSheet ( QString (
-            "QPushButton{padding:4px 10px;border:none;color:%1;background:%2;border-radius:5px;}"
-            "QPushButton:hover{background:%1;color:#ffffff;}"
-            "QPushButton:disabled{background:transparent;color:%3;}"
-        )
-                .arg (
-                    Theme::accentColor ().name (),
-                    Theme::tokens ().accentSoft.name ( QColor::HexArgb ),
-                    Theme::tokens ().textMuted.name ()
-                ) );
+        copy->setIcon ( glyph ( Copy, Theme::tokens ().accentInk ) );
+        input->setAccessibleName ( "翻译原文" );
+        output->setAccessibleName ( "翻译结果" );
         layout->addWidget ( pane ( sourceName, input, count ), 1 );
         layout->addWidget ( pane ( targetName, output, copy ), 1 );
         auto* bottom = new QHBoxLayout;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "canvas.h"
 #include "profile.h"
 #include "shortcut_registry.h"
@@ -377,9 +377,9 @@ void Canvas::buildToolGroups ()
             }
         );
         arrow->setParent ( main );
-        arrow->setIcon ( glyph ( Chevron, "#94a3b8" ) );
+        arrow->setIcon ( glyph ( Chevron, Theme::tokens ().textSecondary ) );
         arrow->setIconSize ( { 14, 14 } );
-        arrow->setFixedSize ( 19, 31 );
+        arrow->setFixedSize ( 19, main->height () - 2 );
         arrow->move ( iconPx + 10, 1 );
         arrow->setStyleSheet (
             "QPushButton#icon{border:none;padding:0;border-radius:6px;}"
@@ -424,13 +424,13 @@ void Canvas::syncToolGroups ()
             if ( a.tool == groupTools[ i ] )
             {
                 auto label = QString::fromUtf8 ( a.label );
-                if ( label != main->accessibleName () )
+                const bool active = main == eraseTool ? eraser : tool == a.tool;
+                if ( label != main->accessibleName () || main->isChecked () != active )
                 {
                     main->setToolTip ( label );
                     main->setAccessibleName ( label );
-                    main->setIcon ( glyph ( a.icon ) );
+                    main->setIcon ( glyph ( a.icon, active ? Theme::tokens ().accentInk : Theme::tokens ().textPrimary ) );
                 }
-                const bool active = main == eraseTool ? eraser : tool == a.tool;
                 if ( main->isChecked () != active )
                     main->setChecked ( active );
                 break;

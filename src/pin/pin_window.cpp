@@ -363,7 +363,9 @@ void PinWindow::paintEvent ( QPaintEvent* )
     if ( !title.isEmpty () )
     {
         QRectF band ( r.left (), r.bottom () - 32, r.width (), 32 );
-        p.fillRect ( band, Theme::isDark () ? QColor ( 24, 27, 33, 242 ) : QColor ( "#f1f5f9" ) );
+        p.fillRect ( band, Theme::tokens ().toolbarBg );
+        p.setPen ( Theme::tokens ().border );
+        p.drawLine ( band.topLeft (), band.topRight () );
         p.setPen ( Theme::tokens ().textPrimary );
         p.drawText ( band, Qt::AlignCenter, fontMetrics ().elidedText ( title, Qt::ElideRight, width () - 20 ) );
     }

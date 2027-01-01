@@ -51,14 +51,15 @@ Studio::Studio ( bool withTray )
     setWindowTitle ( "AstraShot" );
     setObjectName ( "home" );
     setAcceptDrops ( true );
-    resize ( 804, 536 );
+    resize ( 852, 582 );
     setMinimumSize ( 680, 460 );
     auto box = new QVBoxLayout ( this );
-    box->setContentsMargins ( 22, 16, 22, 14 );
+    box->setContentsMargins ( 24, 20, 24, 16 );
     box->setSpacing ( 14 );
     auto header = new QHBoxLayout;
+    header->setSpacing ( 10 );
     auto logo   = label ( "" );
-    logo->setPixmap ( glyph ( Logo ).pixmap ( QSize ( 29, 29 ), devicePixelRatioF () ) );
+    logo->setPixmap ( glyph ( Logo ).pixmap ( QSize ( 36, 36 ), devicePixelRatioF () ) );
     header->addWidget ( logo );
     header->addWidget ( label ( "AstraShot", "title" ) );
     header->addStretch ();
@@ -72,9 +73,8 @@ Studio::Studio ( bool withTray )
         }
     );
     record->setToolTip ( "框选录屏  Ctrl+G" );
-    record->setIcon ( glyph ( Record, "#d94b4f" ) );
+    record->setIcon ( glyph ( Record, Theme::tokens ().danger ) );
     record->setFixedHeight ( 34 );
-    record->setStyleSheet ( "padding:4px 11px;border-radius:7px;" );
     header->addWidget ( record );
     groupButton = button (
         "贴图分组",
@@ -86,7 +86,6 @@ Studio::Studio ( bool withTray )
         }
     );
     groupButton->setFixedHeight ( 34 );
-    groupButton->setStyleSheet ( "padding:4px 10px;border-radius:7px;" );
     header->addWidget ( groupButton );
     updateGroup ();
     auto delay = actionButton (
@@ -107,30 +106,32 @@ Studio::Studio ( bool withTray )
         }
     ) );
     box->addLayout ( header );
+    for ( auto* action : findChildren<QPushButton*> ( "icon" ) )
+        action->setFocusPolicy ( Qt::StrongFocus );
     auto quick = new QHBoxLayout;
-    quick->setSpacing ( 6 );
+    quick->setSpacing ( 10 );
     auto add = [ quick ] ( Icon icon, QString name, QString key, auto fn, bool primary = false )
     {
         auto b = button ( name, icon, primary ? "primary" : "quickAction", fn );
         b->setAccessibleName ( name );
         b->setToolTip ( name + "  " + key );
-        b->setFixedHeight ( 44 );
+        b->setFixedHeight ( 58 );
+        b->setIconSize ( { 20, 20 } );
+        b->setProperty ( "quick", true );
+        if ( !primary )
+            b->setIcon ( glyph ( icon, Theme::tokens ().accentInk ) );
         b->setSizePolicy ( QSizePolicy::Expanding, QSizePolicy::Fixed );
-        b->setStyleSheet (
-            "QPushButton{padding:0 0 0 12px; text-align:left; border-radius:7px; font-weight:500;}"
-            "QPushButton:focus{border:2px solid #228f9b; padding-left:11px;}"
-        );
-        auto binding = label ( key );
+        auto binding = label ( key, "binding" );
         binding->setParent ( b );
         binding->setAttribute ( Qt::WA_TransparentForMouseEvents );
-        if ( primary )
-            binding->setStyleSheet ( "color:#e8fffc;font-size:12px;" );
-        else
-            binding->setObjectName ( "binding" );
         auto layout = new QHBoxLayout ( b );
-        layout->setContentsMargins ( 0, 0, 12, 0 );
+        // Allocate the title and keycap independently, even at minimum width.
+        const int title = 12 + b->iconSize ().width () + 6 + b->fontMetrics ().horizontalAdvance ( name );
+        const int keyWidth = binding->fontMetrics ().horizontalAdvance ( key ) + 12;
+        b->setMinimumWidth ( title + 12 + keyWidth + 10 );
+        layout->setContentsMargins ( title + 8, 0, 10, 0 );
         layout->addStretch ();
-        layout->addWidget ( binding );
+        layout->addWidget ( binding, 0, Qt::AlignVCenter );
         quick->addWidget ( b, 1 );
         return binding;
     };
@@ -175,9 +176,10 @@ Studio::Studio ( bool withTray )
     );
     box->addLayout ( quick );
     auto heading = new QHBoxLayout;
-    heading->addWidget ( label ( "最近截图", "section" ) );
-    count = label ( "", "muted" );
-    heading->addWidget ( count );
+    heading->setSpacing ( 8 );
+    heading->addWidget ( label ( "最近截图", "subheading" ) );
+    count = label ( "", "shotCount" );
+    heading->addWidget ( count, 0, Qt::AlignVCenter );
     heading->addStretch ();
     clear = actionButton (
         Trash,
@@ -193,19 +195,31 @@ Studio::Studio ( bool withTray )
             }
         }
     );
+    auto gallery = button ( "浏览全部", History, "historyLink", [ this ] { openHistoryGallery (); } );
+    gallery->setIcon ( glyph ( History, Theme::tokens ().accentInk ) );
+    gallery->setToolTip ( "以缩略图浏览截图历史" );
+    heading->addWidget ( gallery );
+    clear->setFocusPolicy ( Qt::StrongFocus );
     heading->addWidget ( clear );
     box->addLayout ( heading );
     auto scroll = new QScrollArea;
     scroll->setWidgetResizable ( true );
+    scroll->viewport ()->setAutoFillBackground ( false );
     list = new QWidget;
     list->setObjectName ( "historyList" );
 
     items = new QVBoxLayout ( list );
     items->setSpacing ( 0 );
-    items->setContentsMargins ( 3, 3, 3, 3 );
+    items->setContentsMargins ( 6, 6, 6, 6 );
     scroll->setWidget ( list );
+    list->setAutoFillBackground ( false );
+    list->setAttribute ( Qt::WA_StyledBackground );
     box->addWidget ( scroll, 1 );
     auto foot = new QHBoxLayout;
+    auto drop = label ( "" );
+    drop->setPixmap ( Icons::pixmap ( Image, { 16, 16 }, devicePixelRatioF (), Theme::tokens ().textMuted ) );
+    foot->setSpacing ( 7 );
+    foot->addWidget ( drop );
     foot->addWidget ( label ( "拖入图片即可标注", "hint" ) );
     foot->addStretch ();
     const QString platform = qApp->platformName () == "windows" ? "Windows"
@@ -329,10 +343,6 @@ Studio::Studio ( bool withTray )
         issue->setObjectName ( "shortcutConflict" );
         issue->setFlat ( true );
         issue->setCursor ( Qt::PointingHandCursor );
-        issue->setStyleSheet (
-            "QPushButton{font-size:12px;color:#9f480c;background:#fff4e5;border:0;border-radius:5px;padding:3px 8px;}"
-            "QPushButton:hover,QPushButton:focus{background:#ffe8c8;}"
-        );
         issue->hide ();
         foot->insertWidget ( 1, issue );
         connect (
@@ -410,10 +420,16 @@ void Studio::rebuildMenu ()
     };
     if ( showAction ( "capture", {}, true ) )
     {
+#ifdef Q_OS_WIN
         const auto hk = ShortcutRegistry::globalKey ( "capture" );
+#endif
         menu->addAction (
             glyph ( Focus ),
+#ifdef Q_OS_WIN
             hk.isEmpty () ? "开始截图" : "开始截图\t" + hk,
+#else
+            globalKeys->trayText ( "capture" ),
+#endif
             [ this ]
             {
                 startCapture ();
@@ -441,7 +457,11 @@ void Studio::rebuildMenu ()
     if ( showAction ( "pin", "Pin", true ) )
         menu->addAction (
             glyph ( Pin ),
+#ifdef Q_OS_WIN
             "剪贴板贴图",
+#else
+            globalKeys->trayText ( "pin" ),
+#endif
             [ this ]
             {
                 clipboardPin ();
@@ -551,7 +571,11 @@ void Studio::rebuildMenu ()
 #endif
     menu->addAction (
         glyph ( Join ),
+#ifdef Q_OS_WIN
         "长截图",
+#else
+        globalKeys->trayText ( "stitch" ),
+#endif
         [ this ]
         {
             startLong ();
@@ -611,7 +635,11 @@ void Studio::rebuildMenu ()
     );
     menu->addAction (
         glyph ( Record, "#d94b4f" ),
+#ifdef Q_OS_WIN
         "录屏",
+#else
+        globalKeys->trayText ( "record" ),
+#endif
         [ this ]
         {
             openRecorder ();
@@ -1841,7 +1869,7 @@ void Studio::refresh ()
         delete item;
     }
     auto files = historyFiles ();
-    count->setText ( QString ( "  %1" ).arg ( files.size () ) );
+    count->setText ( QString::number ( files.size () ) );
     clear->setEnabled ( !files.isEmpty () );
     if ( files.isEmpty () )
     {
@@ -1849,10 +1877,9 @@ void Studio::refresh ()
         card->setObjectName ( "emptyHistory" );
         auto inner = new QVBoxLayout ( card );
         inner->addStretch ();
-        auto art = label ( "" );
-        art->setPixmap ( glyph ( History, "#17a18f" ).pixmap ( 38, 38 ) );
-        inner->addWidget ( art, 0, Qt::AlignCenter );
-        inner->addWidget ( label ( "还没有截图", "section" ), 0, Qt::AlignCenter );
+        inner->setSpacing ( 7 );
+        inner->addWidget ( HistoryGallery::artwork (), 0, Qt::AlignCenter );
+        inner->addWidget ( label ( "还没有截图", "subheading" ), 0, Qt::AlignCenter );
         inner->addWidget (
             label (
                 QSettings ().value ( "history", 20 ).toInt () > 0 ? "复制、保存或贴出的截图会显示在这里"
@@ -1871,19 +1898,19 @@ void Studio::refresh ()
         auto card = new QFrame;
         card->setObjectName ( "historyRow" );
         auto row = new QHBoxLayout ( card );
-        row->setContentsMargins ( 10, 8, 10, 8 );
+        row->setContentsMargins ( 10, 10, 10, 10 );
         row->setSpacing ( 12 );
         QImageReader reader ( file );
         auto         size = reader.size ();
         reader.setScaledSize ( size.scaled ( 176, 106, Qt::KeepAspectRatio ) );
-        auto thumb = new QPushButton;
+        auto thumb = button ( "" );
+        thumb->setObjectName ( "historyThumb" );
         thumb->setIcon ( QPixmap::fromImage ( reader.read () ) );
         thumb->setIconSize ( QSize ( 80, 48 ) );
         thumb->setFixedSize ( 88, 52 );
         thumb->setCursor ( Qt::PointingHandCursor );
         thumb->setToolTip ( "打开标注" );
         thumb->setAccessibleName ( "打开标注" );
-        thumb->setStyleSheet ( "border:none;background:#eaf0f3;border-radius:5px;padding:2px;" );
         connect (
             thumb,
             &QPushButton::clicked,
@@ -1895,8 +1922,12 @@ void Studio::refresh ()
         );
         row->addWidget ( thumb );
         auto desc = new QVBoxLayout;
-        desc->setSpacing ( 3 );
-        desc->addWidget ( label ( QFileInfo ( file ).lastModified ().toString ( "MM 月 dd 日    HH:mm:ss" ) ) );
+        desc->setSpacing ( 4 );
+        desc->setAlignment ( Qt::AlignVCenter );
+        const auto modified = QFileInfo ( file ).lastModified ();
+        const auto when = modified.date () == QDate::currentDate () ? QStringLiteral ( "今天" )
+                                                                      : modified.toString ( "MM 月 dd 日" );
+        desc->addWidget ( label ( when + modified.toString ( "    HH:mm:ss" ) ) );
         desc->addWidget (
             label ( QString ( "%1 × %2 px    ·    PNG" ).arg ( size.width () ).arg ( size.height () ), "muted" )
         );
@@ -2042,7 +2073,7 @@ void Studio::openSettings ( int page )
 {
     if ( !settingsCenter )
     {
-        settingsCenter = new SettingsCenter ( this, SettingsCenter::Page ( page ) );
+        settingsCenter = new SettingsCenter ( this, SettingsCenter::Page ( page ), globalKeys );
         settingsCenter->setAttribute ( Qt::WA_DeleteOnClose );
         settingsCenter->setTrayAvailable ( tray != nullptr );
         settingsCenter->setClosedPinCount ( recentlyClosed.size () );

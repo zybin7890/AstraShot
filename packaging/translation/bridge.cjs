@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 // Minimal UTF-8 adapter for the unmodified BrowserMT worker. No remote registry.
 'use strict';
 

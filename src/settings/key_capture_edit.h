@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #pragma once
+#include "theme.h"
+#include "ui.h"
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -27,13 +29,17 @@ public:
         field->setAlignment ( Qt::AlignCenter );
         field->setPlaceholderText ( "按下快捷键" );
         field->setMinimumWidth ( 146 );
-        field->setFixedHeight ( 28 );
+        field->setFixedHeight ( 32 );
         field->setCursor ( Qt::PointingHandCursor );
         field->installEventFilter ( this );
         row->addWidget ( field, 1 );
 
-        clearBtn = new QPushButton ( "×", this );
-        clearBtn->setFixedSize ( 24, 28 );
+        clearBtn = button ( "", this );
+        clearBtn->setIcon ( glyph ( Close, Theme::tokens ().textSecondary ) );
+        clearBtn->setIconSize ( { 16, 16 } );
+        clearBtn->setFixedSize ( 28, 30 );
+        clearBtn->setAccessibleName ( "清空绑定" );
+        clearBtn->setAutoDefault ( false );
         clearBtn->setToolTip ( "清空绑定" );
         clearBtn->setCursor ( Qt::PointingHandCursor );
         clearBtn->setObjectName ( "icon" );
@@ -63,13 +69,13 @@ public:
         if ( currentPortable.isEmpty () )
         {
             field->clear ();
-            clearBtn->setVisible ( false );
+            clearBtn->setEnabled ( false );
         }
         else
         {
             const auto seq = QKeySequence::fromString ( currentPortable, QKeySequence::PortableText );
             field->setText ( seq.isEmpty () ? currentPortable : seq.toString ( QKeySequence::NativeText ) );
-            clearBtn->setVisible ( true );
+            clearBtn->setEnabled ( true );
         }
     }
 
@@ -82,7 +88,7 @@ public:
         }
         else
         {
-            field->setStyleSheet ( "border-color:#ef4444;color:#fca5a5;" );
+            field->setStyleSheet ( QString ( "border-color:%1;color:%1;" ).arg ( Theme::tokens ().danger.name () ) );
             field->setToolTip ( issue );
         }
     }

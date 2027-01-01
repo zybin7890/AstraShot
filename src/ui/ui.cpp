@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "ui.h"
 
 #include "icons.h"
@@ -34,6 +34,13 @@ public:
     using QPushButton::QPushButton;
 
 protected:
+    void initStyleOption ( QStyleOptionButton* option ) const override
+    {
+        QPushButton::initStyleOption ( option );
+        if ( !window ()->testAttribute ( Qt::WA_KeyboardFocusChange ) )
+            option->state &= ~QStyle::State_HasFocus;
+    }
+
     void paintEvent ( QPaintEvent* event ) override
     {
         QStyleOptionButton opt;
@@ -116,7 +123,7 @@ private:
         check = toChecked = checked;
     }
 
-    static constexpr int duration = 104;
+    static constexpr int duration = 150;
     QBasicTimer          timer;
     QElapsedTimer        elapsed;
     QIcon                onIcon, offIcon;
@@ -127,7 +134,9 @@ private:
 
 QPushButton* button ( const QString& text, QWidget* parent )
 {
-    return new MotionButton ( text, parent );
+    auto* b = new MotionButton ( text, parent );
+    b->setCursor ( Qt::PointingHandCursor );
+    return b;
 }
 
 QIcon glyph ( Icon icon, QColor c )
@@ -148,12 +157,13 @@ QIcon glyph ( Icon icon, QColor c )
 
 QPushButton* button ( QString text, Icon icon, QString kind, std::function<void ()> fn )
 {
-    const QColor ink = kind == "primary" ? QColor ( "#ffffff" ) : Theme::tokens ().textPrimary;
+    const QColor ink = kind == "primary" ? QColor ( "#ffffff" )
+                     : kind == "dangerSoft" ? Theme::tokens ().danger
+                                              : Theme::tokens ().textPrimary;
     auto*        b   = button ( text );
     b->setIcon ( glyph ( icon, ink ) );
-    b->setIconSize ( QSize ( 16, 16 ) );
+    b->setIconSize ( QSize ( 17, 17 ) );
     b->setObjectName ( kind );
-    b->setCursor ( Qt::PointingHandCursor );
     b->setAutoDefault ( false );
     QObject::connect ( b, &QPushButton::clicked, b, std::move ( fn ) );
     return b;
@@ -165,7 +175,7 @@ QPushButton* actionButton ( Icon icon, QString tip, std::function<void ()> fn, b
     b->setToolTip ( tip );
     b->setAccessibleName ( tip );
     b->setFocusPolicy ( Qt::NoFocus );
-    const int side = qBound ( 28, Theme::toolbarIconSize () + 13, 34 );
+    const int side = qBound ( 30, Theme::toolbarIconSize () + 14, 34 );
     b->setFixedSize ( side, side );
     b->setIconSize ( QSize ( Theme::toolbarIconSize (), Theme::toolbarIconSize () ) );
     return b;
@@ -182,8 +192,8 @@ QLabel* label ( QString text, QString kind )
 void shadow ( QWidget* w, int blur )
 {
     auto* effect = new QGraphicsDropShadowEffect ( w );
-    effect->setOffset ( 0, 3 );
-    effect->setColor ( QColor ( 0, 0, 0, Theme::isDark () ? 115 : 55 ) );
+    effect->setOffset ( 0, 4 );
+    effect->setColor ( QColor ( 0, 0, 0, Theme::tokens ().dark ? 98 : 49 ) );
     effect->setBlurRadius ( blur );
     w->setGraphicsEffect ( effect );
 }
@@ -193,7 +203,6 @@ QWidget* strip ( QWidget* parent )
     auto* w = new QWidget ( parent );
     w->setObjectName ( "strip" );
     w->setAttribute ( Qt::WA_StyledBackground );
-    w->setStyleSheet ( Theme::floatingBarStyle ( Theme::isDark () ) );
     shadow ( w, 18 );
     return w;
 }

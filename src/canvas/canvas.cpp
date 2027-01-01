@@ -809,7 +809,7 @@ void Canvas::actions ()
     for ( int i = 0; i < 3; ++i )
     {
         auto divider = new QWidget ( bar );
-        divider->setStyleSheet ( Theme::isDark () ? "background:rgba(255,255,255,28);" : "background:#cbd5e1;" );
+        divider->setStyleSheet ( "background:" + Theme::tokens ().borderStrong.name ( QColor::HexArgb ) );
         divider->resize ( 1, 20 );
         dividers << divider;
     }
@@ -835,15 +835,22 @@ void Canvas::actions ()
         auto b = new QPushButton;
         b->setToolTip ( hex.toUpper () );
         b->setAccessibleName ( hex );
-        b->setFixedSize ( 21, 21 );
+        b->setFixedSize ( 22, 22 );
+        b->setIconSize ( { 16, 16 } );
         b->setFocusPolicy ( Qt::NoFocus );
         b->setCursor ( Qt::PointingHandCursor );
         b->setCheckable ( true );
         b->setStyleSheet ( QString (
-            "QPushButton{background:%1;border:1px solid rgba(255,255,255,48);border-radius:10px;padding:0;}"
-            "QPushButton:checked{border:2.5px solid #ffffff;} QPushButton:hover{border:2px solid %2;}"
+            "QPushButton{background:%1;border:1px solid %2;border-radius:11px;padding:0;}"
+            "QPushButton:hover{border:2px solid %3;}"
         )
-                .arg ( hex, Theme::accentColor ().name () ) );
+                .arg ( hex, Theme::tokens ().dark ? "rgba(255,255,255,55)" : "rgba(0,0,0,45)",
+                       Theme::tokens ().accentInk.name () ) );
+        connect ( b, &QPushButton::toggled, b, [ b, hex ] ( bool chosen )
+        {
+            const auto ink = qGray ( QColor ( hex ).rgb () ) > 145 ? QColor ( "#1a2030" ) : QColor ( Qt::white );
+            b->setIcon ( chosen ? glyph ( Check, ink ) : QIcon () );
+        } );
         connect (
             b,
             &QPushButton::clicked,
@@ -878,20 +885,6 @@ void Canvas::actions ()
         edit->setAlignment ( Qt::AlignCenter );
         edit->setKeyboardTracking ( false );
         edit->setFocusPolicy ( Qt::ClickFocus );
-        edit->setStyleSheet (
-            Theme::isDark () ? QString (
-                                   "QSpinBox{font-size:12px;background:#252931;color:#eef2f6;border:1px solid "
-                                   "rgba(255,255,255,26);padding:1px;border-radius:5px;}"
-                                   "QSpinBox:focus{border-color:%1;}"
-                               )
-                                   .arg ( Theme::accentColor ().name () )
-                             : QString (
-                                   "QSpinBox{font-size:12px;background:#f1f5f9;color:#0f172a;border:1px solid "
-                                   "#cbd5e1;padding:1px;border-radius:5px;}"
-                                   "QSpinBox:focus{border-color:%1;background:white;}"
-                               )
-                                   .arg ( Theme::accentColor ().name () )
-        );
         edit->setFixedSize ( 59, 30 );
         edit->installEventFilter ( this );
         return edit;
@@ -1347,7 +1340,7 @@ void Canvas::positionTools ()
         left += order[ i ]->width () + 3;
         span = qMax ( span, left );
     }
-    bar->resize ( span + 4, top + 41 );
+    bar->resize ( span + 4, top + order.first ()->height () + 7 );
     const int total = bar->height ()
                     + ( !cornerBar->isHidden () ? cornerBar->height () + 7
                         : options->isHidden ()  ? 0
@@ -1816,7 +1809,8 @@ void Canvas::paintEvent ( QPaintEvent* )
             p.drawText ( movingTag, Qt::AlignCenter, text );
             p.restore ();
         }
-        const QString modeLabel = detectMode == SnapDetectionMode::Elements ? "UI 元素"
+        const QString modeLabel = !platformSnap.isValid () ? ( outerOnly ? "外层轮廓" : "内层轮廓" )
+                                : detectMode == SnapDetectionMode::Elements ? "UI 元素"
                                 : detectMode == SnapDetectionMode::Windows  ? "仅窗口"
                                                                             : "像素边缘";
         QString tip = hovering

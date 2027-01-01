@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #pragma once
 #include <QDialog>
 #include <QStringList>
@@ -13,6 +13,7 @@ class HistoryGallery final : public QDialog
 public:
     explicit HistoryGallery ( QWidget* parent = nullptr );
     void reload ( const QStringList& files );
+    static QWidget* artwork ();
 
 signals:
     void openFileRequested ( const QString& path );
@@ -22,7 +23,12 @@ signals:
     void clearAllRequested ();
     void captureRequested ();
 
+protected:
+    void resizeEvent ( QResizeEvent* event ) override;
+
 private:
+    void arrange ();
+    int columns = 0;
     QLabel*      countLabel = nullptr;
     QPushButton* clearBtn   = nullptr;
     QWidget*     gridHost   = nullptr;

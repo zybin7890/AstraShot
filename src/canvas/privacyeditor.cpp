@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: LicenseRef-MIT-NC-No-Rust
+// SPDX-License-Identifier: LicenseRef-AGPL-3.0-or-later-NC-NoRust-MITNC-1.0
 #include "privacyeditor.h"
 
 #include "profile.h"
@@ -134,9 +134,12 @@ PrivacyEditor::PrivacyEditor ( QImage source, QWidget* parent, QList<QRect> prio
     amount[ 1 ] = qBound ( 4, prefs.value ( "privacy/radius", 12 ).toInt (), 100 );
     status      = new QLabel ( this );
     status->setObjectName ( "privacyStatus" );
-    status->setStyleSheet ( "background:transparent;color:#eaf4f7;font-size:16px;font-weight:600" );
-    help = new QLabel ( this );
-    help->setStyleSheet ( "background:transparent;color:#acbdca;font-size:13px" );
+    status->setStyleSheet ( inplaceAnchor.isEmpty () ? "font-size:16px;font-weight:600;"
+        : "background:rgba(25,27,33,235);color:#ffffff;font-size:14px;font-weight:600;border-radius:5px;padding:0 8px;" );
+    help = label ( "", "muted" );
+    help->setParent ( this );
+    if ( !inplaceAnchor.isEmpty () )
+        help->setStyleSheet ( "background:rgba(25,27,33,235);color:#f4f5f8;border-radius:5px;padding:0 8px;" );
     controls = strip ( this );
     pixelate = button (
         "马赛克",
@@ -156,27 +159,15 @@ PrivacyEditor::PrivacyEditor ( QImage source, QWidget* parent, QList<QRect> prio
             chooseMode ( true );
         }
     );
-    const QString accentHex = Theme::accentColor ().name ();
     for ( auto b : { pixelate, soften } )
     {
         b->setCheckable ( true );
-        b->setStyleSheet ( QString (
-            "QPushButton{padding:4px 6px;border-radius:6px}"
-            "QPushButton:checked{background:%1;border-color:%1;color:white}"
-        )
-                .arg ( accentHex ) );
+        b->setProperty ( "hudText", true );
     }
     intensity = new QSlider ( Qt::Horizontal );
     intensity->setObjectName ( "privacyIntensity" );
     intensity->setAccessibleName ( "遮挡强度" );
     intensity->setRange ( 4, 100 );
-    intensity->setStyleSheet ( QString (
-        "QSlider::groove:horizontal{height:3px;background:#3a404c;border-radius:1.5px}"
-        "QSlider::sub-page:horizontal{background:%1;border-radius:1.5px}"
-        "QSlider::handle:horizontal{background:#ffffff;border:1px solid %1;width:12px;margin:-4.5px "
-        "0;border-radius:6px}"
-    )
-            .arg ( accentHex ) );
     number = label ( "" );
     number->setAlignment ( Qt::AlignCenter );
     sync = new QCheckBox ( "同步相同内容" );
@@ -326,23 +317,15 @@ void PrivacyEditor::layoutControls ()
         const int topSpace = qRound ( inplaceAnchor.top () );
         if ( topSpace >= 50 )
         {
-            status->setGeometry (
-                qBound ( 12, qRound ( inplaceAnchor.left () ), qMax ( 12, width () - 320 ) ),
-                topSpace - 48,
-                width () - 24,
-                24
-            );
-            help->setGeometry (
-                qBound ( 12, qRound ( inplaceAnchor.left () ), qMax ( 12, width () - 360 ) ),
-                topSpace - 24,
-                width () - 24,
-                20
-            );
+            const int x = qBound ( 12, qRound ( inplaceAnchor.left () ), qMax ( 12, width () - 360 ) );
+            const int maxWidth = width () - x - 12;
+            status->setGeometry ( x, topSpace - 50, qMin ( status->sizeHint ().width (), maxWidth ), 24 );
+            help->setGeometry ( x, topSpace - 24, qMin ( help->sizeHint ().width (), maxWidth ), 21 );
             help->show ();
         }
         else
         {
-            status->setGeometry ( barX, qMax ( 6, barY - 26 ), w, 22 );
+            status->setGeometry ( barX, qMax ( 6, barY - 28 ), qMin ( w, status->sizeHint ().width () ), 24 );
             help->hide ();
         }
     }
@@ -390,6 +373,8 @@ void PrivacyEditor::chooseMode ( bool useBlur )
     blur = useBlur;
     pixelate->setChecked ( !blur );
     soften->setChecked ( blur );
+    pixelate->setIcon ( glyph ( Mosaic, blur ? Theme::tokens ().textPrimary : Theme::tokens ().accentInk ) );
+    soften->setIcon ( glyph ( Blur, blur ? Theme::tokens ().accentInk : Theme::tokens ().textPrimary ) );
     intensity->setValue ( amount[ blur ] );
     number->setText ( QString::number ( amount[ blur ] ) );
     refresh ();
@@ -438,6 +423,8 @@ void PrivacyEditor::refresh ()
         );
         help->setToolTip ( help->text () );
     }
+    if ( !inplaceAnchor.isEmpty () )
+        layoutControls ();
     preview = chosen.isEmpty () ? pixels : renderArea ( pixels, pixels.rect (), chosen );
     update ();
 }
@@ -561,7 +548,7 @@ void PrivacyEditor::paintEvent ( QPaintEvent* )
     const auto canvas = previewRect ();
     if ( inplaceAnchor.isEmpty () )
     {
-        painter.fillRect ( rect (), QColor ( "#121418" ) );
+        painter.fillRect ( rect (), Theme::tokens ().windowBg );
         painter.setClipRect ( viewport () );
     }
     else
